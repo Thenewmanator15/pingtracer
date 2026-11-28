@@ -354,6 +354,31 @@ His point: a test that sends real VoIP messages is treated by the network as VoI
   Windows download, would need building.
 - voip_score.py here sends a call-shaped stream, not real VoIP messages.
 
+## Open-source tools not yet tried: review of 28 November 2026
+
+From web searches of each project's pages that day. Nothing here was downloaded or run, and where a
+line says "not found" the search did not settle it.
+
+| Tool | What it would add | Licence | Windows | Source |
+|---|---|---|---|---|
+| **PJSUA2 Python wheels** (PJSIP) | Real calls (SIP set-up and RTP voice) driven from Python | not found in the search (PJSIP: GPL, from memory) | ready-made wheels on PyPI, for Python 3.9 to 3.12 only, so not 3.15 | <https://pypi.org/project/pjsua2-wheel/> |
+| **SIPp** 3.7.7 | Real SIP calls with RTP echo or replay of a recorded call | GPL | Cygwin build only; no current native build found | <https://github.com/SIPp/sipp> |
+| **baresip** | A command-line phone | BSD-3-Clause | listed as supported; no official ready-made program found | <https://github.com/baresip/baresip/> |
+| **Wireshark** RTP stream analysis | Jitter (RFC 3550), loss and gaps of a real call from a capture: Telephony > RTP > RTP Stream Analysis | GPL (from memory) | yes, already on this PC | <https://www.wireshark.org/docs/wsug_html_chunked/ChTelRTP> |
+| **Wehe** | Built for the priority question: replays recorded traffic, then the same with the bits inverted, and compares the two | server Apache; Python 3 version "CRAPL" | Python; own server can be run | <https://github.com/NEU-SNS/wehe-server> |
+| **Nping** (comes with Nmap) | Ping, UDP and TCP probes from one tool; its echo mode shows how a packet was changed on the way, such as a mark removed | "free and open source"; licence name not found | yes | <https://nmap.org/book/nping-man.html> |
+| **tracebox** | Which hop changed a packet's header | GPL-2.0 per a third-party index | not found; likely Linux only | <https://github.com/tracebox/tracebox> |
+| **clumsy** | A pretend bad link on Windows for any traffic, TCP included (the relay here is UDP only): lag, drop, throttle | MIT | yes; uses the WinDivert driver, so needs Administrator. Its manual says the lag figure is not exact | <https://jagt.github.io/clumsy/manual.html> |
+| **Flent** | Ready-made tests of a call-sized stream beside a full link (`voip-1up`, `voip-rrul`), using irtt | open source; name not found | Mac and Linux per older pages | <https://github.com/tohojo/flent> |
+| **D-ITG** | Traffic shaped like G.711, G.723 or G.729 calls, with one-way delay | not found | listed as supported; no download found | <https://traffic.comics.unina.it/software/ITG/manual> |
+| **iperf3** | UDP jitter and loss at a set rate | BSD-3-Clause | no official build since 3.1.3 (2016, per a third party); a Microsoft community reply says its voice mark does not work on Windows | <https://software.es.net/iperf/faq.html> |
+| **goresponsiveness** | Delay while the link is full, as one score (round trips per minute, IETF draft) | open source; name not found | not found | <https://datatracker.ietf.org/doc/draft-ietf-ippm-responsiveness/> |
+
+Reading of it (mine, not measured): for "does the network treat real VoIP differently", the closest fits are
+Wehe (made for exactly that comparison) and a real call from PJSUA2 or SIPp measured with Wireshark.
+A paper found Wehe's HTTPS replays were not classified correctly by one commercial shaper
+(<https://arxiv.org/pdf/2102.04196.pdf>), so its verdicts need the same care as ours.
+
 Still to check:
 
 - [ ] irtt for OpenWrt 25.12. The OpenWrt package page refused an automated read.

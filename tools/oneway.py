@@ -10,7 +10,8 @@ Several streams are sent side by side, so they meet the link in the same moments
     call        172 bytes every 20 ms in real voice format (RTP, G.711), on port 5004
     look-alike  the same size and rate as the call, but not in voice format and on another port
 
-Only the form and the port differ between "call" and "look-alike", so a difference between them is the link treating
+The two swap places in their 20 ms slot at random every second, so that a link with a beat of its own (time slots, say) cannot
+favour one by where it falls.  Only the form and the port differ between "call" and "look-alike", so a difference between them is the link treating
 voice differently.  It is RTP without SIP call set-up: a network that recognises calls by their set-up would not see one
 (set-up needs replies, which a one-way link cannot carry).
 
@@ -29,6 +30,7 @@ import argparse
 import csv
 import ipaddress
 import json
+import math
 import random
 import selectors
 import socket
@@ -39,6 +41,10 @@ import time
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
+
+import numpy as np
+
+import winjob
 
 MAGIC = b"OWL1"
 HEADER = struct.Struct("!4sQBBIq")           # magic, session, stream, phase, sequence, time sent (ns)
@@ -105,6 +111,80 @@ def unpack(data: bytes) -> tuple | None:
     return None
 
 
+# -------------------------------------------------------------- shared by both tools
+
+
+def offsets(streams: dict, seconds: int, seed: int) -> dict[str, list[float]]:
+    """For each stream, how far into its interval it is sent (ms), for each second of the run.
+
+    Streams with the same interval share it out between them and swap places at random every second.
+    """
+    chance = random.Random(seed)
+    out: dict[str, list[float]] = {n: [] for n in streams}
+    groups: dict[float, list[str]] = {}
+    for name, (_, _, interval, _) in streams.items():
+        groups.setdefault(interval, []).append(name)
+    for _ in range(seconds):
+        for interval, names in groups.items():
+            order = names[:]
+            chance.shuffle(order)
+            for place, name in enumerate(order):
+                out[name].append(interval * place / len(names))
+    return out
+
+
+def send_times(streams: dict, seconds: float, seed: int) -> dict[str, np.ndarray]:
+    """When each packet of each stream is due, in seconds from the start."""
+    places = offsets(streams, math.ceil(seconds) + 1, seed)
+    out = {}
+    for name, (_, _, interval, _) in streams.items():
+        base = np.arange(round(seconds * 1000 / interval)) * interval / 1000
+        out[name] = base + np.array(places[name])[(base + 1e-9).astype(int)] / 1000
+    return out
+
+
+def valid(config) -> bool:
+    """Is this a message a sender would write?  Anything can arrive on an open port."""
+    number = lambda v, low, high: isinstance(v, (int, float)) and not isinstance(v, bool) and low <= v <= high
+    try:
+        return (isinstance(config, dict) and isinstance(config["run"], str) and number(config["began_ns"], 1, 2**63) and number(config["seconds"], 0.5, 86400)
+                and number(config["load_mbit"], 0, 100000) and isinstance(config["label"], str) and isinstance(config["to"], str) and number(config.get("jitter", 0), 0, 0.5)
+                and 1 <= len(config["streams"]) <= 8
+                and all(isinstance(n, str) and len(s) == 4 and number(s[0], 1, 65535) and number(s[1], 1, 9000) and number(s[2], 1, 60000) for n, s in config["streams"].items()))
+    except (KeyError, TypeError, AttributeError):
+        return False
+
+
+def valid_end(end, config: dict) -> bool:
+    try:
+        most = {n: planned(config, n) for n in config["streams"]}
+        return (end.get("ended") is True and end["run"] == config["run"] and set(end["sent"]) == set(most) and 0 <= int(end.get("load_sent", 0)) < 10**9
+                and all(isinstance(v, int) and 0 <= v <= most[n] + 1 for n, v in end["sent"].items())
+                and all(isinstance(v, list) and len(v) == 2 and all(isinstance(x, int) and x >= 0 for x in v) for v in end.get("sent_in_phase", {}).values())
+                and all(isinstance(a, int) and isinstance(b, int) and 0 <= a and 0 <= b <= most[n] for n, gaps in end.get("unsent", {}).items() if n in most for a, b in gaps))
+    except (KeyError, TypeError, ValueError, AttributeError):
+        return False
+
+
+def parts_of(config: dict) -> int:
+    return 2 if config["load_mbit"] > 0 else 1
+
+
+def planned(config: dict, name: str) -> int:
+    return round(config["seconds"] * 1000 / config["streams"][name][2]) * parts_of(config)
+
+
+def ports_free(ports, address: str = "") -> None:
+    """Raises if another program, such as a receiver left running, holds one of these ports and would take the traffic."""
+    for port in ports:
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
+            try:
+                sock.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+                sock.bind((address, port))
+            except OSError as why:
+                raise RuntimeError(f"UDP port {port} cannot be used here ({why.strerror}). Another receiver is probably still running: restart its kernel, or end mgen.exe.") from None
+
+
 # ------------------------------------------------------------------------- sending
 
 
@@ -118,65 +198,71 @@ def send(to: str, seconds: float = 60, load_mbit: float = 0, streams: dict | Non
     session = session or random.getrandbits(63) | 1
     clock = Clock()
     sock = sending_socket(to, via)
+    parts = 2 if load_mbit > 0 else 1
     sent = {name: 0 for name in streams}
     in_phase = {name: [0, 0] for name in streams}
     failed = 0
-    config = {"streams": {n: list(s) for n, s in streams.items()}, "seconds": seconds, "load_mbit": load_mbit, "load_bytes": LOAD_BYTES, "label": label, "to": to,
-              "session": str(session), "began": datetime.now().isoformat(timespec="seconds")}
+    config = {"run": f"{session:x}", "began_ns": clock.now(), "streams": {n: list(s) for n, s in streams.items()}, "seconds": seconds, "load_mbit": load_mbit,
+              "load_bytes": LOAD_BYTES, "label": label[:60], "to": to, "session": str(session), "began": datetime.now().isoformat(timespec="seconds")}
 
-    def control(extra: dict | None = None) -> None:
-        body = HEADER.pack(MAGIC, session, CONTROL, 0, 0, clock.now()) + json.dumps(config | (extra or {})).encode()
+    def control(message: dict) -> None:
+        body = HEADER.pack(MAGIC, session, CONTROL, 0, 0, clock.now()) + json.dumps(message).encode()
         try:
             sock.sendto(body, (to, control_port))
         except OSError:
             pass
 
-    for _ in range(5):
-        control()
-        time.sleep(0.1)
     load = None
-    begin = time.perf_counter() + 0.1
-    phases = 2 if load_mbit > 0 else 1
-    # Equal streams are spread across their interval, so they do not leave in the same instant.
-    due = {name: begin + 0.001 * (k * s[2] / len(streams)) for k, (name, s) in enumerate(streams.items())}
-    next_control, end = begin + 1, begin + phases * seconds
-    progress(f"sending to {to}: {', '.join(streams)} for {seconds:g} s" + (f", then {seconds:g} s more with {load_mbit:g} Mbit/s beside them" if phases == 2 else ""))
-    numbers = {name: k for k, name in enumerate(streams)}
-    while True:
-        name = min(due, key=due.get)
-        when = due[name]
-        if when >= end:
-            break
-        wait_until(when)
-        phase = LOADED if when >= begin + seconds else QUIET
-        if phase == LOADED and load is None:
+    try:
+        for _ in range(5):
+            control(config)
+            time.sleep(0.1)
+        begin = time.perf_counter() + 1.5
+        if parts == 2:          # started now, so that it is ready and waiting when the second part begins
             load = subprocess.Popen([sys.executable, str(Path(__file__).resolve()), "load", to, "--mbit", str(load_mbit), "--seconds", str(seconds), "--session", str(session),
-                                     "--port", str(load_port), "--via", via], stdout=subprocess.PIPE, text=True)
-        port, size, interval, voice = streams[name]
-        try:
-            sock.sendto(packet(session, numbers[name], phase, sent[name], clock.now(), size, voice), (to, port))
-            sent[name] += 1
-            in_phase[name][phase] += 1
-        except OSError:
-            failed += 1                     # never left this machine: not a loss on the link, so no number is used up
-        due[name] = when + interval / 1000
-        if when >= next_control:
-            control()
-            next_control += random.uniform(0.6, 1.8)      # irregular, so that it cannot put a rhythm of its own into the delays
-    load_sent = int(load.communicate(timeout=seconds + 30)[0].strip() or 0) if load else 0
-    time.sleep(0.5)
-    for _ in range(closing):
-        control({"ended": True, "sent": sent, "sent_in_phase": in_phase, "load_sent": load_sent})
-        time.sleep(0.1)
-    sock.close()
+                                     "--port", str(load_port), "--via", via, "--at", repr(begin + seconds)], stdout=subprocess.PIPE, text=True)
+            winjob.tie(load)
+        names = list(streams)
+        one = send_times(streams, seconds, session)
+        due = {n: np.concatenate([one[n] + part * seconds for part in range(parts)]) for n in names}
+        order = sorted((float(when), k, n >= len(one[name])) for k, name in enumerate(names) for n, when in enumerate(due[name]))
+        next_control = begin + 1
+        progress(f"sending to {to}: {', '.join(streams)} for {seconds:g} s" + (f", then {seconds:g} s more with {load_mbit:g} Mbit/s beside them" if parts == 2 else ""))
+        for when, k, loaded in order:
+            name = names[k]
+            port, size, _, voice = streams[name]
+            wait_until(begin + when)
+            phase = LOADED if loaded else QUIET
+            try:
+                sock.sendto(packet(session, k, phase, sent[name], clock.now(), size, voice), (to, port))
+                sent[name] += 1
+                in_phase[name][phase] += 1
+            except OSError:
+                failed += 1                     # never left this machine: not a loss on the link, so no number is used up
+            if begin + when >= next_control:
+                control(config)
+                next_control += random.uniform(0.6, 1.8)      # irregular, so that it cannot put a rhythm of its own into the delays
+        load_sent = 0
+        if load:
+            winjob.wait(load, 60)
+            load_sent = int(load.stdout.read().strip() or 0)
+        time.sleep(0.5)
+        for _ in range(closing):
+            control({"run": config["run"], "ended": True, "sent": sent, "sent_in_phase": in_phase, "load_sent": load_sent})
+            time.sleep(0.1)
+    finally:
+        winjob.stop(load)
+        sock.close()
     if failed:
         progress(f"{failed} packet(s) could not leave this machine (no route, or the network is down); they are not counted as sent")
     return config | {"sent": sent, "sent_in_phase": in_phase, "load_sent": load_sent, "could_not_send": failed}
 
 
-def send_load(to: str, port: int, mbit: float, seconds: float, session: int, via: str = "") -> int:
+def send_load(to: str, port: int, mbit: float, seconds: float, session: int, via: str = "", at: float = 0) -> int:
     sock, clock = sending_socket(to, via), Clock()
     per_second = mbit * 1e6 / 8 / LOAD_BYTES
+    if at:
+        wait_until(at)               # the steady counter is the same in every process on this PC
     begin, count = time.perf_counter(), 0
     while (passed := time.perf_counter() - begin) < seconds:
         while count < passed * per_second:
@@ -204,18 +290,24 @@ def listening_socket(port: int, address: str = "", group: str = "") -> socket.so
 
 def receive(ports=None, address: str = "", group: str = "", wait: float = 600, idle: float = 15, control_port: int = CONTROL_PORT,
             load_port: int = LOAD_PORT, progress=print) -> dict:
-    """Listens, sends nothing, and returns everything that arrived from the first sender heard."""
+    """Listens, sends nothing, and returns everything that arrived from the newest sender heard."""
     ports = [s[0] for s in STREAMS.values()] if ports is None else list(ports)
+    everything = [control_port, *ports]
+    ports_free([*everything, load_port], "" if group else address)
     clock, chooser = Clock(), selectors.DefaultSelector()
-    sockets = [listening_socket(p, address, group) for p in (control_port, *ports)]
+    sockets = [listening_socket(p, address, group) for p in everything]
     for sock in sockets:
         chooser.register(sock, selectors.EVENT_READ)
     # The filling traffic goes to its own process, so reading it does not delay the time stamps here.
     load = subprocess.Popen([sys.executable, str(Path(__file__).resolve()), "receive-load", "--port", str(load_port), "--address", address, "--group", group],
                             stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
-    progress(f"listening on UDP {', '.join(str(p) for p in (control_port, *ports, load_port))}; waiting up to {wait:g} s for the sender")
-    config, session, rows, strangers = None, None, [], 0
+    winjob.tie(load)
+    progress(f"listening on UDP {', '.join(str(p) for p in (*everything, load_port))}; waiting up to {wait:g} s for the sender")
+    config, session, strangers = None, None, 0
+    heard: dict[int, list] = {}          # rows by session; only a session that announces itself properly is used
     began, last, ending = time.monotonic(), None, None
+    load_seen: dict = {}
+    stopped = "nothing arrived"
     try:
         while True:
             for key, _ in chooser.select(0.2):
@@ -232,19 +324,26 @@ def receive(ports=None, address: str = "", group: str = "", wait: float = 600, i
                         strangers += 1
                         continue
                     who, stream, phase, sequence, sent_ns = found
-                    if session is None:
-                        session = who
-                        progress(f"hearing a sender since {datetime.now():%H:%M:%S}")
-                    if who != session:
-                        strangers += 1
-                        continue
-                    last = time.monotonic()
                     if stream == CONTROL:
-                        config = (config or {}) | json.loads(data[HEADER.size:])
-                        if config.get("ended") and ending is None:
-                            ending = last + 1.5
-                    elif stream != LOAD:
-                        rows.append((stream, phase, sequence, sent_ns, at))
+                        try:
+                            said = json.loads(data[HEADER.size:])
+                        except ValueError:
+                            strangers += 1
+                            continue
+                        if valid(said) and who != session and (config is None or said["began_ns"] > config["began_ns"]):
+                            progress(f"{'hearing a sender' if session is None else 'the sender was started again: earlier packets are set aside'}, {datetime.now():%H:%M:%S}")
+                            session, config, ending = who, said, None
+                        elif who == session and config and valid_end(said, config):
+                            config = config | said
+                            ending = ending or time.monotonic() + 3
+                        elif who != session:
+                            strangers += 1
+                        if who == session:
+                            last = time.monotonic()
+                    elif stream != LOAD and (who in heard or len(heard) < 8):
+                        heard.setdefault(who, []).append((stream, phase, sequence, sent_ns, at))
+                        if who == session:
+                            last = time.monotonic()
             now = time.monotonic()
             if ending and now > ending:
                 stopped = "the sender's closing message arrived"
@@ -253,18 +352,21 @@ def receive(ports=None, address: str = "", group: str = "", wait: float = 600, i
                 stopped = f"nothing arrived for {idle:g} s"
                 break
             if last is None and now - began > wait:
-                stopped = "nothing arrived"
                 break
     except KeyboardInterrupt:
         stopped = "stopped by hand"
+    except Exception as why:              # keep what was recorded, whatever happened
+        stopped = f"of an error: {why!r}"
     finally:
         for sock in sockets:
             sock.close()
         try:
             load_seen = json.loads(load.communicate("stop\n", timeout=10)[0] or "{}")
         except (subprocess.TimeoutExpired, ValueError):
-            load.kill()
-            load_seen = {}
+            pass
+        winjob.stop(load)
+    rows = heard.get(session, [])
+    strangers += sum(len(v) for k, v in heard.items() if k != session)
     progress(f"{len(rows)} packets arrived; stopped because {stopped}")
     return {"config": config, "rows": rows, "load": load_seen.get(str(session), {}), "stopped": stopped, "strangers": strangers,
             "received": datetime.now().isoformat(timespec="seconds")}
@@ -278,15 +380,26 @@ def receive_load(port: int, address: str, group: str) -> dict:
     stop = threading.Event()
     threading.Thread(target=lambda: (sys.stdin.readline(), stop.set()), daemon=True).start()
     seen: dict[str, dict] = {}
-    while not stop.is_set():
+    numbers: dict[str, set] = {}
+    ending = None
+    while ending is None or time.monotonic() < ending:          # after "stop", empty what is still waiting in the socket
+        if stop.is_set() and ending is None:
+            ending = time.monotonic() + 2
         try:
             data = sock.recv(65535)
-        except (TimeoutError, OSError):
+        except TimeoutError:
+            if ending is not None:
+                break
+            continue
+        except OSError:
             continue
         found = unpack(data)
-        if found and found[1] == LOAD:
-            now = time.perf_counter()
-            s = seen.setdefault(str(found[0]), {"packets": 0, "highest": -1, "first": now, "last": now, "bytes": 0})
+        if found and found[1] == LOAD and (str(found[0]) in seen or len(seen) < 8):
+            now, who = time.perf_counter(), str(found[0])
+            s = seen.setdefault(who, {"packets": 0, "highest": -1, "first": now, "last": now, "bytes": 0})
+            if found[3] in numbers.setdefault(who, set()):
+                continue                    # a duplicate is not one more arrival
+            numbers[who].add(found[3])
             s["packets"] += 1
             s["bytes"] += len(data)
             s["highest"] = max(s["highest"], found[3])
@@ -296,9 +409,7 @@ def receive_load(port: int, address: str, group: str) -> dict:
 
 # ----------------------------------------------------------------------- analysing
 
-import math  # noqa: E402
-
-import numpy as np  # noqa: E402
+ABSENT = -9                      # a packet the sender planned but did not send
 
 
 @dataclass
@@ -316,7 +427,19 @@ class Stream:
 
     @property
     def lost(self) -> np.ndarray:
-        return np.isnan(self.delay)
+        """Sent and never arrived."""
+        return np.isnan(self.delay) & (self.phase != ABSENT)
+
+    @property
+    def arrived(self) -> np.ndarray:
+        return ~np.isnan(self.delay)
+
+    def sent_at(self) -> np.ndarray:
+        """When each packet was sent, ns.  A lost packet's time is worked out from its neighbours, or, at the ends, from its number."""
+        known, index = np.flatnonzero(self.arrived), np.arange(len(self.sent))
+        if not len(known):
+            return np.full(len(index), np.nan)
+        return np.interp(index, known, self.sent[known]) + (np.minimum(index - known[0], 0) + np.maximum(index - known[-1], 0)) * self.interval_ms * 1e6
 
     def in_phase(self, phase: int) -> np.ndarray:
         return self.phase == phase
@@ -332,10 +455,7 @@ class Run:
     drift_ms: float = math.nan       # over the whole run
     start_ns: float = 0.0
     phases: list[int] = field(default_factory=lambda: [QUIET])
-
-    @property
-    def fastest(self) -> float:
-        return min(float(np.nanmin(s.delay)) for s in self.streams.values() if not s.lost.all())
+    warnings: list[str] = field(default_factory=list)
 
 
 def lower_line(t: np.ndarray, y: np.ndarray) -> tuple[float, float]:
@@ -367,42 +487,67 @@ def build(result: dict, remove_drift: bool = False) -> Run:
     config = result["config"]
     if not config or not result["rows"]:
         raise ValueError("nothing usable arrived: " + result["stopped"] + (" (packets came, but no message saying what they were)" if result["rows"] else ""))
-    rows = np.array(result["rows"], dtype=np.int64)
+    told_all = config.get("sent")
+    data = np.array([row for row in result["rows"] if row[3] >= config["began_ns"] - 10**6 and row[0] < len(config["streams"])], dtype=np.int64).reshape(-1, 5)
+    warnings = []
+    highest = {n: int(data[data[:, 0] == k, 2].max(initial=-1)) for k, n in enumerate(config["streams"])}
+    covered = max((highest[n] + 1) * s[2] for n, s in config["streams"].items())         # ms of run that something arrived from
     streams: dict[str, Stream] = {}
     for number, (name, (_, size, interval, voice)) in enumerate(config["streams"].items()):
-        mine = rows[rows[:, 0] == number]
-        told = config.get("sent", {}).get(name)
-        total = told if told is not None else (int(mine[:, 2].max()) + 1 if len(mine) else 0)
+        mine = data[data[:, 0] == number]
+        most = planned(config, name)
+        told = None if told_all is None else told_all[name]
+        wild = mine[:, 2] >= most + 1
+        if wild.any():
+            warnings.append(f"{name}: {int(wild.sum())} packet(s) had numbers beyond anything planned and were left out")
+            mine = mine[~wild]
+            highest[name] = int(mine[:, 2].max(initial=-1))
+        if told is None:
+            total = min(most, max(highest[name] + 1, int(covered / interval)))
+        else:
+            total = max(told, highest[name] + 1)
+            if highest[name] + 1 > told:
+                warnings.append(f"{name}: the sender says it sent {told}, but number {highest[name]} arrived; counting {total}")
         sent, delay, phase = np.full(total, np.nan), np.full(total, np.nan), np.full(total, -1)
         duplicates = reordered = 0
-        highest = -1
+        top = -1
         for _, ph, sequence, sent_ns, at in mine:
             if sequence >= total:
                 continue
             if not np.isnan(delay[sequence]):
                 duplicates += 1
                 continue
-            reordered += sequence < highest
-            highest = max(highest, sequence)
+            reordered += sequence < top
+            top = max(top, sequence)
             sent[sequence], delay[sequence], phase[sequence] = sent_ns, (at - sent_ns) / 1e6, ph
-        split = config.get("sent_in_phase", {}).get(name)
-        if split:
+        split = config.get("sent_in_phase", {}).get(name)          # the sender knows; what is guessed at arrival may be a few packets out
+        if split and sum(split) == total:
             phase[:split[0]], phase[split[0]:] = QUIET, LOADED
-        else:                                    # take a lost packet's phase from the one before it
-            current = QUIET
-            for k in range(total):
-                current = phase[k] = phase[k] if phase[k] >= 0 else current
+        else:                                    # a lost packet's part is worked out from its number
+            half = most // parts_of(config)
+            unknown = phase < 0
+            phase[unknown] = np.where(np.arange(total)[unknown] < half, QUIET, LOADED)
+        for start, length in config.get("unsent", {}).get(name, []):
+            never = np.arange(start, min(start + length, total))
+            phase[never[np.isnan(delay[never])]] = ABSENT
         streams[name] = Stream(name, size, interval, bool(voice), sent, delay, phase, told is not None, int(reordered), duplicates)
-    heard = [s for s in streams.values() if not s.lost.all()]
-    run = Run(streams, config, result["stopped"], result.get("load", {}), start_ns=min(float(np.nanmin(s.sent)) for s in heard))
-    if config.get("load_mbit"):
+    heard = [s for s in streams.values() if s.arrived.any()]
+    if not heard:
+        raise ValueError("nothing usable arrived: every packet was from an earlier run")
+    run = Run(streams, config, result["stopped"], result.get("load", {}), start_ns=min(float(np.nanmin(s.sent)) for s in heard), warnings=warnings)
+    if config["load_mbit"]:
         run.phases = [QUIET, LOADED]
-    most = max(heard, key=lambda s: (~s.lost).sum())
-    ok = ~most.lost
+    if abs(result.get("clock_moved_ms", 0)) > 0.5:
+        warnings.append(f"this machine's clock moved by {result['clock_moved_ms']:+.1f} ms against its steady counter during the run, which looks like a change of delay")
+    if abs(config.get("clock_moved_ms", 0)) > 0.5:
+        warnings.append(f"the sender's clock moved by {config['clock_moved_ms']:+.1f} ms against its steady counter during the run, which looks like a change of delay")
+    # Only the quiet part: filling a link raises even the fastest packets, which is not drift.
+    best = max(heard, key=lambda s: int((s.arrived & s.in_phase(QUIET)).sum()))
+    ok = best.arrived & best.in_phase(QUIET)
     if ok.sum() >= 100:
-        t = (most.sent[ok] - run.start_ns) / 1e9
-        slope, _ = lower_line(t, most.delay[ok])           # ms per second
-        run.drift_ppm, run.drift_ms = slope * 1000, slope * float(t.max() - t.min())
+        seconds = (best.sent[ok] - run.start_ns) / 1e9
+        slope, _ = lower_line(seconds, best.delay[ok])           # ms per second
+        run.drift_ppm, run.drift_ms = slope * 1000, slope * float(seconds.max() - seconds.min())
         if remove_drift:
             for s in streams.values():
                 s.delay = s.delay - slope * (s.sent - run.start_ns) / 1e9
@@ -428,18 +573,25 @@ def rows(run: Run) -> list[tuple]:
             here = s.in_phase(phase)
             delay = s.delay[here]
             kept = delay[~np.isnan(delay)]
+            if not len(delay):
+                out.append((f"{s.name}, {'quiet' if phase == QUIET else 'link filled'}", 0, "-", "-", "-", "-", "-", "-", "-", "-", "-"))
+                continue
             if not len(kept):
-                out.append((f"{s.name}, {'quiet' if phase == QUIET else 'link filled'}", len(delay), len(delay), "100.00", "-", "-", "-", "-", "-", "-", "-"))
+                out.append((f"{s.name}, {'quiet' if phase == QUIET else 'link filled'}", len(delay), len(delay), "100.00", len(delay), "-", "-", "-", "-", "-", "-"))
                 continue
             above = kept - np.nanmin(s.delay)
             steps = np.abs(np.diff(delay))
             sent = s.sent[here]
+            spread = run.config.get("jitter", 0) * s.interval_ms          # MGEN moves each packet about on a steady grid, on purpose
             gaps = np.diff(sent) / 1e6
+            if spread:
+                place = sent / 1e6 - np.flatnonzero(here) * s.interval_ms
+                gaps = place - np.nanmedian(place) + s.interval_ms
             gaps = gaps[~np.isnan(gaps)]
             lost = int(np.isnan(delay).sum())
             out.append((f"{s.name}, {'quiet' if phase == QUIET else 'link filled'}", len(delay), lost, f"{100 * lost / len(delay):.2f}", longest_gap(np.isnan(delay)),
                         f"{np.median(above):.2f}", f"{np.percentile(above, 99):.2f}", f"{np.nanmean(steps):.2f}" if (~np.isnan(steps)).any() else "-",
-                        s.reordered, s.duplicates, f"{100 * np.mean(np.abs(gaps - s.interval_ms) < 1):.1f}" if len(gaps) else "-"))
+                        s.reordered, s.duplicates, f"{100 * np.mean(np.abs(gaps - s.interval_ms) < 1 + spread):.1f}" if len(gaps) else "-"))
     return out
 
 
@@ -451,16 +603,25 @@ class Difference:
     second: float
     chance: float
     seconds: int
+    alike: float           # how alike one second's difference is to the next's (lag-1 correlation); far above 0 means fewer independent looks
 
 
-def sign_flip_chance(differences: np.ndarray, flips: int = 4000, seed: int = 1) -> float:
-    """How often random signs give a mean at least this far from 0.  The usual paired permutation test."""
-    d = differences[differences != 0]
-    if not len(d):
+def sign_flip_chance(differences: np.ndarray, block: int | None = None) -> float:
+    """How often random signs give a mean at least this far from 0: the paired permutation test, done exactly.
+
+    Seconds near each other are alike on most links, so signs are flipped for whole blocks of them: about ten blocks in a run.
+    """
+    d = np.asarray(differences, dtype=float)
+    if not len(d) or not d.any():
         return 1.0
-    signs = np.random.default_rng(seed).integers(0, 2, (flips, len(d)), dtype=np.int8) * 2 - 1
-    reached = np.abs((signs * d).sum(axis=1)) >= abs(d.sum()) - 1e-12 * np.abs(d).sum()
-    return float((reached.sum() + 1) / (flips + 1))
+    block = max(1, len(d) // 10) if block is None else block
+    sums = np.array([d[k:k + block].sum() for k in range(0, len(d), block)])
+    if len(sums) > 1 and len(d) % block and len(sums) > len(d) // block:      # a short last block joins the one before
+        sums = np.append(sums[:-2], sums[-2] + sums[-1])
+    totals = np.zeros(1)
+    for value in sums:
+        totals = np.concatenate([totals + value, totals - value])
+    return float((np.abs(totals) >= abs(sums.sum()) - 1e-9 * np.abs(sums).sum()).mean())
 
 
 def compare(run: Run, first: str = "call", second: str = "look-alike") -> list[Difference]:
@@ -468,29 +629,33 @@ def compare(run: Run, first: str = "call", second: str = "look-alike") -> list[D
     if first not in run.streams or second not in run.streams:
         return []
     a, b = run.streams[first], run.streams[second]
-    if a.lost.all() or b.lost.all():
-        return []
-    floor = min(np.nanmin(a.delay), np.nanmin(b.delay))
+    floor = min((float(np.nanmin(s.delay)) for s in (a, b) if s.arrived.any()), default=math.nan)
     out = []
     for phase in run.phases:
         per = {}
         for s in (a, b):
             index = np.flatnonzero(s.in_phase(phase))
-            second_of = ((index - index[0]) * s.interval_ms / 1000).astype(int) if len(index) else index
-            per[s.name] = {k: s.delay[index[second_of == k]] for k in np.unique(second_of)}
+            times = s.sent_at()[index]
+            second_of = (index * s.interval_ms / 1000 + 1e-9).astype(int) if np.isnan(times).any() else np.maximum((times - run.start_ns) / 1e9, 0).astype(int)
+            per[s.name] = {int(k): s.delay[index[second_of == k]] for k in np.unique(second_of)}
         shared = sorted(set(per[a.name]) & set(per[b.name]))
-        loss = np.array([[100 * np.isnan(per[s.name][k]).mean() for s in (a, b)] for k in shared])
+        loss = np.array([[100 * np.isnan(per[s.name][k]).mean() for s in (a, b)] for k in shared]).reshape(-1, 2)
         delay = np.array([[np.nanmean(per[s.name][k]) - floor for s in (a, b)] for k in shared
-                          if not (np.isnan(per[a.name][k]).all() or np.isnan(per[b.name][k]).all())])
+                          if not (np.isnan(per[a.name][k]).all() or np.isnan(per[b.name][k]).all())]).reshape(-1, 2)
         for what, values in (("loss, %", loss), ("delay above fastest, ms", delay)):
-            if len(values) >= 5:
-                out.append(Difference(what, phase, float(values[:, 0].mean()), float(values[:, 1].mean()), sign_flip_chance(values[:, 0] - values[:, 1]), len(values)))
+            if len(values) >= 10:
+                d = values[:, 0] - values[:, 1]
+                alike = float(np.corrcoef(d[:-1], d[1:])[0, 1]) if d[:-1].std() > 0 and d[1:].std() > 0 else 0.0
+                out.append(Difference(what, phase, float(values[:, 0].mean()), float(values[:, 1].mean()), sign_flip_chance(d), len(values), alike))
     return out
 
 
 def matters(d: Difference) -> bool:
-    """Unlikely by chance, and big enough not to be the two machines themselves (which take the packets in turn)."""
-    return d.chance < 0.01 and (d.what.startswith("loss") or abs(d.first - d.second) >= 0.5)
+    """Unlikely by chance (1 in 400, as up to four comparisons are made in a run) and big enough not to be the two machines.
+
+    0.5 ms and half a percent are choices, not derived: below them the two machines themselves can make the difference.
+    """
+    return d.chance < 0.0025 and abs(d.first - d.second) >= 0.5
 
 
 def load_line(run: Run) -> str:
@@ -500,17 +665,20 @@ def load_line(run: Run) -> str:
     if not seen:
         return f"Filling traffic: {run.config['load_mbit']:g} Mbit/s was asked for; none arrived."
     rate = seen["bytes"] * 8 / 1e6 / seen["seconds"] if seen["seconds"] else 0
-    total = sent if sent else seen["highest"] + 1
+    total = max(sent or 0, seen["highest"] + 1)
     asked = total * LOAD_BYTES * 8 / 1e6 / run.config["seconds"]
     return f"Filling traffic: {asked:.1f} Mbit/s left the sender ({run.config['load_mbit']:g} asked), {rate:.1f} Mbit/s arrived, {100 * (1 - seen['packets'] / total):.2f}% lost."
 
 
 def notes(run: Run) -> str:
-    out = [f"The receiver stopped because {run.stopped}."]
+    out = [f"The receiver stopped because {run.stopped}.", *(f"WARNING: {w}." for w in run.warnings)]
+    never = {s.name: int((s.phase == ABSENT).sum()) for s in run.streams.values()}
+    if any(never.values()):
+        out.append("Planned but never sent, so not counted as lost: " + ", ".join(f"{n} {k}" for n, k in never.items() if k) + ".")
     if not all(s.end_known for s in run.streams.values()):
         out.append("The sender's closing count never arrived, so packets lost after the last one received are NOT counted.")
     if not math.isnan(run.drift_ms):
-        out.append(f"Straight-line drift in the fastest packets: {run.drift_ppm:+.1f} parts per million, {run.drift_ms:+.2f} ms over the run. "
+        out.append(f"Straight-line drift in the fastest packets{' of the quiet part' if len(run.phases) > 1 else ''}: {run.drift_ppm:+.1f} parts per million, {run.drift_ms:+.2f} ms over it. "
                    "That is the two clocks drifting apart, or the link's delay really ramping; a one-way test cannot tell which.")
     return "\n".join(out)
 
@@ -522,12 +690,11 @@ def write_csv(run: Run, path: str | Path, trust_clocks: bool = False) -> None:
         writer = csv.writer(handle)
         writer.writerow(["Host", "Sent", "Received", "Result", "RoundTripMs", "MeasuredMs", "PayloadBytes", "SentData", "ReceivedData"])
         for s in run.streams.values():
-            if s.lost.all():
+            if not s.arrived.any():
                 continue
             floor = 0.0 if trust_clocks else float(np.nanmin(s.delay))
-            known = np.flatnonzero(~s.lost)
-            sent = np.interp(np.arange(len(s.sent)), known, s.sent[known])       # a lost packet's time is worked out from its neighbours
-            for k in range(len(sent)):
+            sent = s.sent_at()
+            for k in np.flatnonzero(s.phase != ABSENT):
                 at = datetime.fromtimestamp(sent[k] / 1e9).strftime(stamp)
                 if s.lost[k]:
                     writer.writerow([s.name, at, "", "TimedOut", "", "", "", "", ""])
@@ -547,7 +714,7 @@ def figure(run: Run, title: str = "One-way link"):
     fig.suptitle(title, x=0.08, ha="left", fontsize=13, color=INK, fontweight="bold")
     length = run.config["seconds"] * len(run.phases)
     edges = np.linspace(0, length, 61)
-    top = max(float(np.nanpercentile(s.delay - np.nanmin(s.delay), 99.9)) for s in run.streams.values() if not s.lost.all())
+    top = max(float(np.nanpercentile(s.delay - np.nanmin(s.delay), 99.9)) for s in run.streams.values() if s.arrived.any())
     for ax in axes:
         ax.set_facecolor(SURFACE)
         for side in ("top", "right"):
@@ -561,15 +728,15 @@ def figure(run: Run, title: str = "One-way link"):
             ax.axvspan(run.config["seconds"], length, color=GRID, alpha=0.45, linewidth=0)
     for ax, s in zip(axes, run.streams.values()):
         ax.set_title(f"{s.name}: ms later than its fastest packet" + ("   (shaded: link filled)" if len(run.phases) > 1 else ""), loc="left", fontsize=10, color=INK)
-        if not s.lost.all():
-            ok = ~s.lost
+        if s.arrived.any():
+            ok = s.arrived
             ax.plot((s.sent[ok] - run.start_ns) / 1e9, s.delay[ok] - np.nanmin(s.delay), ".", ms=2.5, color=colours[s.name], rasterized=True)
         ax.set_ylim(0, max(1.0, 1.15 * top))
     for s in run.streams.values():
         if not len(s.delay):
             continue
-        when = np.arange(len(s.delay)) * s.interval_ms / 1000
-        total, _ = np.histogram(when, edges)
+        when = (s.sent_at() - run.start_ns) / 1e9 if s.arrived.any() else np.arange(len(s.delay)) * s.interval_ms / 1000
+        total, _ = np.histogram(when[s.phase != ABSENT], edges)
         lost, _ = np.histogram(when[s.lost], edges)
         axes[-1].step(edges[:-1], np.where(total > 0, 100 * lost / np.maximum(total, 1), np.nan), where="post", linewidth=2, color=colours[s.name], label=s.name)
     axes[-1].set_title("Packets lost, %", loc="left", fontsize=10, color=INK)
@@ -603,13 +770,14 @@ def main(argv: list[str] | None = None) -> int:
     load.add_argument("--seconds", type=float, required=True)
     load.add_argument("--session", type=int, required=True)
     load.add_argument("--via", default="")
+    load.add_argument("--at", type=float, default=0)
     rl = modes.add_parser("receive-load")
     rl.add_argument("--port", type=int, default=LOAD_PORT)
     rl.add_argument("--address", default="")
     rl.add_argument("--group", default="")
     args = parser.parse_args(argv)
     if args.mode == "load":
-        print(send_load(args.to, args.port, args.mbit, args.seconds, args.session, args.via))
+        print(send_load(args.to, args.port, args.mbit, args.seconds, args.session, args.via, args.at))
     elif args.mode == "receive-load":
         print(json.dumps(receive_load(args.port, args.address, args.group)))
     elif args.mode == "send":

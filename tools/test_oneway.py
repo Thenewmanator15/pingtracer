@@ -49,6 +49,104 @@ def through_relay(seconds=5, out_ms=0.0, loss=0.0, load_mbit=0.0, closing=20, dr
     return oneway.build(box), relays, said
 
 
+def made_up(seconds=60, load=0.0, delay=None, lost=None, told=True, end_extra=None, streams=None, jitter=0.0, seed=4):
+    """A result as a receiver would return it, without any network."""
+    streams = streams or oneway.STREAMS
+    parts = 2 if load else 1
+    config = {"run": "a", "began_ns": 10**18, "streams": {n: list(s) for n, s in streams.items()}, "seconds": seconds, "load_mbit": load, "load_bytes": 1200, "label": "", "to": "x"}
+    rng = np.random.default_rng(seed)
+    rows = []
+    one = oneway.send_times(streams, seconds, 77)
+    for k, name in enumerate(streams):
+        due = np.concatenate([one[name] + part * seconds for part in range(parts)])
+        if jitter:             # as MGEN's JITTER: a steady grid, each packet moved about on it; the streams' grids 3 ms apart
+            gap = streams[name][2] / 1000
+            due = (np.arange(len(due)) + 0.5 + rng.uniform(-jitter, jitter, len(due))) * gap + 0.003 * k
+        for n, when in enumerate(due):
+            phase = int(n >= len(one[name]))
+            if lost and lost(name, phase, n, rng):
+                continue
+            ms = (delay or (lambda *a: 20.0))(name, phase, when, rng) + rng.gamma(2, 0.05)
+            sent = 10**18 + int(when * 1e9)
+            rows.append((k, phase, n, sent, sent + int(ms * 1e6)))
+    if told:
+        config |= {"ended": True, "sent": {n: len(one[n]) * parts for n in streams}, "sent_in_phase": {n: [len(one[n]), len(one[n]) * (parts - 1)] for n in streams}, "load_sent": 0} | (end_extra or {})
+    return {"config": config, "rows": rows, "load": {}, "stopped": "made up", "strangers": 0}
+
+
+def review() -> None:
+    for frame in (5, 10, 20, 40):
+        wrong = 0
+        wait = lambda name, phase, when, rng: 20 + frame - (when * 1000 + 3.3) % frame
+        for d in oneway.compare(oneway.build(made_up(delay=wait))):
+            wrong += oneway.matters(d)
+        check(f"a link with {frame} ms time slots treats both alike, and is not called different", wrong == 0)
+    for frame in (5, 10, 20, 40):
+        wait = lambda name, phase, when, rng: 20 + frame - (when * 1000 + 3.3) % frame
+        wrong = sum(oneway.matters(d) for seed in range(12) for d in oneway.compare(oneway.build(made_up(delay=wait, jitter=0.49, seed=seed))))
+        check(f"the same with MGEN's timing, {frame} ms time slots, 12 runs", wrong == 0)
+    found = oneway.compare(oneway.build(made_up(delay=lambda n, p, w, r: 20 + 5 * (n == "look-alike") - (w * 1000) % 10)))
+    check("a real 5 ms difference is still seen through 10 ms time slots", any(oneway.matters(d) for d in found), f"{found[-1].first:.2f} against {found[-1].second:.2f}, chance {found[-1].chance:.4f}")
+    run = oneway.build(made_up(load=10, delay=lambda n, p, w, r: 60.0 if p else 20.0))
+    check("filling the link is not taken for clock drift", abs(run.drift_ppm) < 5, f"{run.drift_ppm:+.2f} parts per million")
+    run = oneway.build(made_up(delay=lambda n, p, w, r: 20 + 0.025 * w))
+    check("real drift is", abs(run.drift_ppm - 25) < 2, f"{run.drift_ppm:+.2f} (set 25)")
+    for told in (True, False):
+        run = oneway.build(made_up(lost=lambda n, p, k, r: n == "call", told=told))
+        found = oneway.compare(run)
+        check(f"a stream blocked entirely is called different{'' if told else ', with no closing message'}", any(d.what == "loss, %" and d.first == 100 and oneway.matters(d) for d in found)
+              and run.streams["call"].lost.sum() >= 2990, f"{run.streams['call'].lost.sum()} lost")
+    result = made_up()
+    result["config"]["sent"] = {n: v // 2 for n, v in result["config"]["sent"].items()}
+    run = oneway.build(result)
+    check("a sender's count that is too low is noticed", len(run.warnings) == 3 and len(run.streams["call"].delay) == 3000, run.warnings[0] if run.warnings else "no warning")
+    run = oneway.build(made_up(lost=lambda n, p, k, r: n == "call" and 100 <= k < 130, end_extra={"unsent": {"call": [[100, 25]]}}))
+    check("packets never sent are not called lost", run.streams["call"].lost.sum() == 5, f"{run.streams['call'].lost.sum()} lost of 30 missing, 25 never sent")
+    result = made_up(seconds=20)
+    old = [(0, 0, n, 10**18 - 5 * 10**9, 10**18) for n in range(50)]
+    result["rows"] = old + result["rows"]
+    run = oneway.build(result)
+    check("packets from an earlier run are not mixed in", all(s.duplicates == 0 and np.nanmax(s.delay) < 30 for s in run.streams.values()))
+    good = made_up(told=False)["config"]
+    bad = [[1], "x", 5, None, {}, good | {"seconds": -1}, good | {"streams": {"a": [1, 2, 0, False]}}, good | {"streams": {"a": ["1", "2", "3", 4]}}, good | {"seconds": 1e12}, good | {"began_ns": "x"}]
+    check("messages a sender would not write are refused", oneway.valid(good) and not any(oneway.valid(b) for b in bad))
+    ends = [{"ended": True, "run": "a", "sent": {n: 10**12 for n in good["streams"]}}, {"ended": True, "run": "b", "sent": {n: 1 for n in good["streams"]}}, {"ended": True, "run": "a"}, {"ended": True, "run": "a", "sent": [1]}]
+    check("closing messages likewise", oneway.valid_end({"ended": True, "run": "a", "sent": {n: 5 for n in good["streams"]}}, good) and not any(oneway.valid_end(e, good) for e in ends))
+    run = oneway.build(made_up(seconds=20, lost=lambda n, p, k, r: n == "call" and k < 100))
+    with tempfile.TemporaryDirectory() as folder:
+        import ping_export
+        oneway.write_csv(run, Path(folder) / "x.csv")
+        pings = ping_export.read_export(Path(folder) / "x.csv")["call"]
+    check("a burst lost at the start keeps its length", 1.9 < (pings[99].sent - pings[0].sent).total_seconds() < 2.1, f"{(pings[99].sent - pings[0].sent).total_seconds():.2f} s for 100 packets")
+
+    box = {}
+    far = {n: (BASE + 10 + k, *s[1:]) for k, (n, s) in enumerate(oneway.STREAMS.items())}
+    thread = threading.Thread(target=lambda: box.update(oneway.receive([s[0] for s in far.values()], "127.0.0.1", wait=20, idle=5, control_port=BASE, load_port=BASE + 1, progress=lambda s: None)))
+    thread.start()
+    time.sleep(1.5)
+    import socket as so
+    with so.socket(so.AF_INET, so.SOCK_DGRAM) as s:            # rubbish, and the end of a run that is over
+        for body in (b"junk", oneway.HEADER.pack(oneway.MAGIC, 9, oneway.CONTROL, 0, 0, 0) + b"[1]", oneway.HEADER.pack(oneway.MAGIC, 9, oneway.CONTROL, 0, 0, 0) + b'{"ended": true}',
+                     oneway.HEADER.pack(oneway.MAGIC, 9, 0, 0, 2**32 - 1, 0)):
+            s.sendto(body, ("127.0.0.1", BASE))
+    first = threading.Thread(target=lambda: oneway.send("127.0.0.1", 2, 0, far, control_port=BASE, load_port=BASE + 1, progress=lambda s: None, closing=0, label="one"))
+    first.start()
+    first.join()
+    oneway.send("127.0.0.1", 3, 0, far, control_port=BASE, load_port=BASE + 1, progress=lambda s: None, label="two")
+    thread.join()
+    run = oneway.build(box)
+    check("rubbish is ignored, and a sender started again gives the second run only", run.config["label"] == "two" and len(run.streams["call"].delay) == 150 and not run.streams["call"].lost.any()
+          and run.streams["call"].duplicates == 0, f"{run.config['label']}: {len(run.streams['call'].delay)} packets, {run.streams['call'].duplicates} duplicates")
+    with so.socket(so.AF_INET, so.SOCK_DGRAM) as s:
+        s.setsockopt(so.SOL_SOCKET, so.SO_REUSEADDR, 1)
+        s.bind(("", BASE + 10))
+        try:
+            oneway.receive([BASE + 10], wait=1, control_port=BASE, load_port=BASE + 1, progress=lambda s: None)
+            check("a receiver left running is noticed", False)
+        except RuntimeError as why:
+            check("a receiver left running is noticed", "still running" in str(why))
+
+
 def main() -> int:
     print("1. Through the relay: 50 ms, 10% lost")
     run, relays, said = through_relay(out_ms=50, loss=0.10)
@@ -92,6 +190,9 @@ def main() -> int:
     got = oneway.build(box) if box.get("rows") else None
     check("arrives", got and not got.streams["probe"].lost.any(), f"{len(got.streams['probe'].delay) if got else 0} packets")
 
+    print("4b. Found by review, 30 November 2026")
+    review()
+
     print("5. Voice format")
     tshark = shutil.which("tshark") or r"C:\Program Files\Wireshark\tshark.exe"
     if Path(tshark).exists():
@@ -124,13 +225,19 @@ def main() -> int:
         best = linprog([t.sum(), len(t)], A_ub=np.c_[t, np.ones_like(t)] * 1.0, b_ub=y, bounds=[(None, None)] * 2) if False else \
             linprog([-t.sum(), -len(t)], A_ub=np.c_[t, np.ones_like(t)], b_ub=y, bounds=[(None, None)] * 2)
         check("drift line equals SciPy's linear program", abs(best.x[0] - slope) < 1e-9 and abs(best.x[1] - height) < 1e-6, f"{best.x[0] * 1000:.6f} against {slope * 1000:.6f}")
-        ours = oneway.sign_flip_chance(d, 20000)
-        theirs = stats.permutation_test((d,), np.mean, permutation_type="samples", n_resamples=20000, rng=np.random.default_rng(2)).pvalue
-        check("comparison's chance equals SciPy's permutation test", abs(ours - theirs) < 0.005, f"{ours:.4f} against {theirs:.4f}")
+        ours = oneway.sign_flip_chance(d, 4)
+        theirs = stats.permutation_test((d.reshape(-1, 4).sum(axis=1),), np.sum, permutation_type="samples", n_resamples=2000).pvalue
+        check("comparison's chance equals SciPy's exact permutation test of the same blocks", abs(ours - theirs) < 1e-9, f"{ours:.6f} against {theirs:.6f}")
     except ImportError:
         print("  skip: SciPy is not installed")
-    alarms = sum(oneway.sign_flip_chance(rng.normal(0, 1, 60), 1000, seed=k) < 0.01 for k in range(300))
-    check("no difference claimed where there is none", alarms <= 9, f"{alarms} of 300 below 1 in 100")
+    for alike, most in ((0.0, 12), (0.3, 18), (0.6, 40)):
+        alarms = 0
+        for k in range(2000):
+            e = rng.normal(0, 1, 60)
+            for n in range(1, 60):
+                e[n] = alike * e[n - 1] + np.sqrt(1 - alike**2) * e[n]
+            alarms += oneway.sign_flip_chance(e) < 0.0025
+        check(f"no difference claimed where there is none, one second {alike:g} like the next", alarms <= most, f"{alarms} of 2000 below 1 in 400")
 
     print("\nTESTS PASSED" if not failures else f"\n{failures} CHECK(S) FAILED")
     return 1 if failures else 0

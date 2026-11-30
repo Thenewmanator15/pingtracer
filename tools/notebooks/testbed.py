@@ -31,6 +31,7 @@ sys.path.insert(0, str(SCRIPTS))
 import settings
 
 IRTT, CRUSADER, TRIPPY, TWAMPY_SRC = (ROOT / "irtt" / "irtt.exe", ROOT / "crusader" / "crusader.exe", ROOT / "trippy" / "trip.exe", ROOT / "twampy" / "src")
+MGEN = ROOT / "mgen" / "mgen.exe"
 PINGTRACER = ROOT / "pingtracer" / "PingTracer.exe"
 BASE = ROOT / "results" / "notebooks"
 RUNS = BASE / "all_runs.csv"
@@ -65,6 +66,19 @@ def begin(test: str, link: bool = True) -> Path:
     return FOLDER
 
 
+def oneway_tool():
+    """The module that sends and receives on a one-way link: MGEN, or oneway.py's own."""
+    import mgen_run
+    import oneway
+    if settings.ONEWAY_TOOL == "oneway":
+        return oneway
+    if settings.ONEWAY_TOOL != "mgen":
+        raise ValueError('ONEWAY_TOOL in settings.py must be "mgen" or "oneway", the same on both machines')
+    if not MGEN.exists():
+        raise RuntimeError(f"MGEN is missing: {MGEN}")
+    return mgen_run
+
+
 def record(measures: dict[str, float], server: str | None = None, far: str | None = None, label: str | None = None) -> None:
     """Adds this run's headline figures to all_runs.csv, which 08_compare_runs.ipynb reads."""
     new = not RUNS.exists()
@@ -96,39 +110,10 @@ atexit.register(stop_all)
 def start(command: list, **options) -> subprocess.Popen:
     options = {"stdin": subprocess.DEVNULL, "stdout": subprocess.DEVNULL, "stderr": subprocess.DEVNULL, **options}
     process = subprocess.Popen([str(c) for c in command], **options)
-    _tie_to_kernel(process)
+    import winjob
+    winjob.tie(process)          # so that nothing is left holding a port when the kernel ends, however it ends
     _running.append(process)
     return process
-
-
-_job = None
-
-
-def _tie_to_kernel(process: subprocess.Popen) -> None:
-    """Asks Windows to end the process when this kernel ends, however it ends, so nothing is left holding a port."""
-    global _job
-    if sys.platform != "win32":
-        return
-    import ctypes
-    from ctypes import wintypes as w
-    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
-    kernel32.CreateJobObjectW.restype = w.HANDLE
-    kernel32.CreateJobObjectW.argtypes = (w.LPVOID, w.LPCWSTR)
-    kernel32.SetInformationJobObject.argtypes = (w.HANDLE, ctypes.c_int, w.LPVOID, w.DWORD)
-    kernel32.AssignProcessToJobObject.argtypes = (w.HANDLE, w.HANDLE)
-    if _job is None:
-        class Basic(ctypes.Structure):
-            _fields_ = [("a", ctypes.c_int64), ("b", ctypes.c_int64), ("LimitFlags", w.DWORD), ("c", ctypes.c_size_t), ("d", ctypes.c_size_t),
-                        ("e", w.DWORD), ("f", ctypes.c_size_t), ("g", w.DWORD), ("h", w.DWORD)]
-
-        class Extended(ctypes.Structure):
-            _fields_ = [("Basic", Basic), ("io", ctypes.c_uint64 * 6), ("i", ctypes.c_size_t), ("j", ctypes.c_size_t), ("k", ctypes.c_size_t), ("l", ctypes.c_size_t)]
-
-        limits = Extended()
-        limits.Basic.LimitFlags = 0x2000          # end the processes when the job's last handle closes
-        _job = kernel32.CreateJobObjectW(None, None)
-        kernel32.SetInformationJobObject(_job, 9, ctypes.byref(limits), ctypes.sizeof(limits))
-    kernel32.AssignProcessToJobObject(_job, w.HANDLE(int(process._handle)))
 
 
 def programs() -> tuple[list[tuple], list[str]]:
@@ -139,7 +124,7 @@ def programs() -> tuple[list[tuple], list[str]]:
     if listing.exists():
         packed = {name: digest for digest, name in (line.split("  ", 1) for line in listing.read_text().splitlines() if line.strip())}
     wanted = (("irtt", IRTT, [IRTT, "version"]), ("Crusader", CRUSADER, [CRUSADER, "--version"]), ("Trippy", TRIPPY, [TRIPPY, "--version"]),
-              ("twampy", TWAMPY_SRC / "twampy" / "__main__.py", [sys.executable, "-I", "-c", BOOTSTRAP, TWAMPY_SRC, "--version"]), ("PingTracer", PINGTRACER, None))
+              ("twampy", TWAMPY_SRC / "twampy" / "__main__.py", [sys.executable, "-I", "-c", BOOTSTRAP, TWAMPY_SRC, "--version"]), ("MGEN", MGEN, [MGEN, "ipv4", "input", HERE / "mgen_check.mgn", "nolog"]), ("PingTracer", PINGTRACER, None))
     rows, wrong = [], []
     for name, path, command in wanted:
         if not path.exists():

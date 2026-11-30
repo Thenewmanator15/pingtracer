@@ -38,10 +38,11 @@ In `notebooks`, for running the whole set again on a test bed:
 
 **A link that carries traffic one way only** (nothing can come back): `oneway_receiver` on one machine, then
 `oneway_sender` on the other. irtt, twampy, Crusader and Trippy all need replies and cannot run there. It sends a probe
-stream, a voice stream in real RTP G.711 format and an identical look-alike side by side, and the receiver gives loss,
-gaps, jitter, change of delay and whether voice was treated differently. Ports: UDP 47900 to 47903 and 5004.
+stream, a call-sized stream on a voice port and an identical look-alike side by side, and the receiver gives loss, gaps,
+jitter, change of delay and whether the call was treated differently. `ONEWAY_TOOL` chooses the sender and receiver: `mgen`
+(MGEN, US Naval Research Laboratory) or `oneway` (Python; its call is real RTP G.711, which MGEN cannot send). Ports: UDP 47900 to 47903 and 5004.
 
-Every program is in the folder (irtt, Crusader, Trippy, twampy, PingTracer), and so are the Python packages (`wheels`,
+Every program is in the folder (irtt, Crusader, Trippy, twampy, MGEN, PingTracer), and so are the Python packages (`wheels`,
 66 files from PyPI, for ordinary 64-bit Python 3.15 on Windows): `setup.cmd` installs them without internet. `installers` holds Python 3.15.0, VS Code 1.148.0 and its Python and Jupyter
 extensions (`install-extensions.cmd` adds those), as downloaded on 30 November 2026 from python.org, Microsoft and the
 VS Code Marketplace; `files.sha256` lists them. A server can do without all of these: `start-server.cmd`. `00_start_here` checks each is there, unchanged (`programs.sha256`) and starts.
@@ -163,6 +164,7 @@ A sensible order: A1, A2, A3, then B1 to B4, then C1.
 - `twampy` 1.3.2 source (BSD-3-Clause; runs with Python, nothing to install)
 - `crusader` 0.3.2 (MIT or Apache-2.0); `crusader-gui.exe` is its window version
 - `trippy` 0.13.0 (Apache-2.0)
+- `mgen` 5.1.1 (NRL licence, in the folder), built from NRL's source with timing changes: `CHANGES.txt`
 - `pingtracer`: PingTracer with your changes (needs .NET Framework 4.7.2 or newer)
 - `scripts`: the Python scripts, a notebook, and `NOTES.md`. They need Python 3.15
   with NumPy and Matplotlib; the checks also use SciPy, Astropy and AllanTools.
@@ -176,6 +178,7 @@ A sensible order: A1, A2, A3, then B1 to B4, then C1.
 | `ping_twoway.py` | Our own two-way probe (the ready-made tools replaced it) |
 | `trippy_stats.py` | Reads Trippy's saved runs |
 | `made_up_record.py` | Writes a recording with planted answers |
+| `mgen_run.py`, `build_mgen.py` | Run MGEN on a one-way link and read its log; how mgen.exe was built |
 | `oneway.py` | One-way link: sender, receiver and analysis |
 | `udp_delay_relay.py` | A pretend link with a set delay and loss each way, for checking the tools |
 | `test_*.py` | Checks, with made-up data of known contents |

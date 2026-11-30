@@ -18,11 +18,13 @@ CALL_SECONDS = 60          # length of the phone-call test
 LOAD_SECONDS = 10          # how long each busy-link test fills the link
 BUSY_CALL_SECONDS = 20     # length of the call while the link is full
 
-# ---- a one-way link: oneway_sender.ipynb and oneway_receiver.ipynb (nothing comes back).  Only the sender reads these four
+# ---- a one-way link: oneway_sender.ipynb and oneway_receiver.ipynb (nothing comes back)
+ONEWAY_TOOL = "mgen"       # "mgen" (US Naval Research Laboratory's MGEN), or "oneway" (real voice format).  The same on both machines
+# only the sender reads these four
 ONEWAY_TO = "127.0.0.1"    # the receiver's address; or a multicast address such as "239.255.77.7" (see oneway_sender)
 ONEWAY_SECONDS = 60        # length of each part
 ONEWAY_LOAD_MBIT = 0       # above 0: a second part with this many Mbit/s beside the streams, to fill the link
-ONEWAY_FROM = ""           # this machine's address to send from; "" = Windows chooses
+ONEWAY_FROM = ""           # this machine's address to send from; "" = Windows chooses.  With "mgen", multicast only
 # the receiver reads these
 ONEWAY_LISTEN_ON = ""      # this machine's address to listen on; "" = all
 ONEWAY_GROUP = ""          # the multicast address, if the sender uses one

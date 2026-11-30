@@ -145,13 +145,13 @@ LABEL = ""                     # a note kept with the results, such as "raining"
     <text x="700" y="54" font-size="21" font-weight="600" fill="var(--server)">Receiver</text>
     <text x="700" y="90" font-size="16">oneway_receiver.ipynb</text><text x="700" y="116" font-size="14" fill="var(--ink2)">started first; gives the results</text>
     <line x1="270" y1="78" x2="664" y2="78" stroke="var(--ink2)" stroke-width="2"/><path d="M672 78l-11-6v12z" fill="var(--ink2)"/>
-    <text x="470" y="66" font-size="15" text-anchor="middle">probe, real voice format, look-alike</text>
+    <text x="470" y="66" font-size="15" text-anchor="middle">MGEN: probe, call, look-alike</text>
     <text x="470" y="104" font-size="14" text-anchor="middle" fill="var(--ink2)">UDP 47900 to 47903 and 5004; nothing comes back</text>
   </g>
 </svg>
 <div class="two">
 <div class="card s"><h3>Receiver, first</h3><ol>
-<li>Let Python in through the firewall on those ports.</li>
+<li>Let mgen in through the firewall on those ports.</li>
 <li>Run All in <code>oneway_receiver</code>. <span class="see">It says "listening" and waits.</span></li>
 <li>When the sender finishes, the results appear.</li></ol></div>
 <div class="card c"><h3>Sender, second</h3><ol>
@@ -159,6 +159,7 @@ LABEL = ""                     # a note kept with the results, such as "raining"
 <li>Run All in <code>oneway_sender</code>.</li>
 <li>Second run: <code>ONEWAY_LOAD_MBIT</code> a little above the link's speed, to fill it.</li></ol></div>
 </div>
+<p class="sub">The sender and receiver are MGEN, from the US Naval Research Laboratory. For a call in real voice format, which MGEN cannot send, set <code>ONEWAY_TOOL = "oneway"</code> on both machines.</p>
 <p class="sub">No router at the sender's end? Windows may send nothing, because it first asks who has the address and no answer can come. Use multicast instead: <code>ONEWAY_TO = "239.255.77.7"</code> and <code>ONEWAY_FROM</code> on the sender, <code>ONEWAY_GROUP</code> the same and <code>ONEWAY_LISTEN_ON</code> on the receiver.</p>
 
 <h2>7. If something is wrong</h2>
@@ -175,5 +176,5 @@ LABEL = ""                     # a note kept with the results, such as "raining"
 </table></div>
 
 <h2>What has been tried</h2>
-<p>On one PC, 30 November 2026: every notebook in VS Code, server and client together, and, with internet blocked, the Python packages into an empty environment and the extensions into an empty VS Code. <b>Not tried:</b> two separate machines, Trippy with Administrator, and running the Python and VS Code installers (their signatures are valid). The one-way pair ran on one PC only. Its look-alike comparison is the one test here that can show voice being treated differently, for RTP without call set-up.</p>
+<p>On one PC, 30 November 2026: every notebook in VS Code, server and client together, and, with internet blocked, the Python packages into an empty environment and the extensions into an empty VS Code. <b>Not tried:</b> two separate machines, Trippy with Administrator, and running the Python and VS Code installers (their signatures are valid). The one-way pair ran on one PC only. Its look-alike comparison is the one test here that can show voice being treated differently, by port with MGEN, or as RTP without call set-up with <code>oneway</code>.</p>
 </main></body></html>

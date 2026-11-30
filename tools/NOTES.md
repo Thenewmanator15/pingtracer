@@ -394,8 +394,9 @@ A paper found Wehe's HTTPS replays were not classified correctly by one commerci
 
 ## One-way links: oneway.py (30 November 2026)
 
-Looked for first: MGEN (US Naval Research Laboratory, open source) sends and logs UDP one way; its page gives Windows only as
-a build from source (<https://www.nrl.navy.mil/itd/ncs/products/mgen>). iperf2 has one-way UDP; whether it copes with no
+Looked for first: MGEN (US Naval Research Laboratory, open source) sends and logs UDP one way. Its page mentions only building
+for Windows (<https://www.nrl.navy.mil/itd/ncs/products/mgen>); its GitHub release V5.1.1 does have a Windows program.
+Mathew then chose MGEN; see the next section. iperf2 has one-way UDP; whether it copes with no
 return path at all was not found. irtt, twampy, Crusader and Trippy need replies.
 
 Measured on this PC (`test_oneway.py`): through the relay, exactly the packets dropped are reported lost, in all three
@@ -408,6 +409,44 @@ counts only from 0.5 ms up. That figure is a choice, not derived; the two machin
 The drift method is Moon, Skelly and Towsley (1999), from memory; the arithmetic is checked, the paper was not re-read.
 From memory, not checked here: that Windows will not send to a neighbour whose ARP answer never comes.
 Not done: two machines, a real one-way link, a truly missing return path.
+
+## MGEN (30 November 2026)
+
+Release V5.1.1 (July 2021) from <https://github.com/USNavalResearchLaboratory/mgen>: NRL's Windows program (unsigned, no
+published checksum, needs the Visual C++ runtime) and its source.
+
+- Measured, NRL's program on this PC: "every 20 ms" left within 1 ms of its slot 5 to 8% of the time (gaps 2.7 to 36 ms), with
+  or without `precise on`. Its source waits on the Windows tick and never asks for a finer one.
+- Built here with `build_mgen.py` (its changes are listed there): 91 to 100%.
+- Freezing. Measured: NRL's program and an early build of ours froze together for 0.1 to 0.7 s at irregular times while a Python
+  sender beside them did not; it was not the clock (watched against the steady counter: no jump) nor the PC (a watching thread
+  was never held up). Changing only the wait, from MsgWaitForMultipleObjectsEx to WaitForMultipleObjectsEx: over 40 minutes
+  side by side (25 of them an early fixed build, 15 the final one) 254 freezes against 0. What in Windows' message system causes it is not known.
+- NRL's program also stopped by itself after 927 of 6,000 packets in one run; not looked into.
+- Measured: listening on 40 ports crashed NRL's code (0xC0000374); the array of handles never recorded its new size. 60 run now.
+- Asking Windows for the fine tick around each wait, instead of once, gave 0 to 1% on time: do not.
+- Measured (`test_mgen_run.py`): through the relay, exactly the packets dropped are reported lost in all three streams; delay
+  50.9 ms for 50 set; nothing sent back; 40 Mbit/s asked, sent and arrived; 100 Mbit/s was tried once for 3 s, 31,229 packets
+  arrived of 31,229 numbered; multicast by a chosen adapter arrives.
+- Beside oneway.py over the same pretend link: same losses (16.13% both), medians within 0.3 ms.
+- Without `flush` MGEN's log loses its tail when it is stopped, which looks like packet loss. mgen_run.py always uses it.
+- MGEN's packets carry its own header, not RTP, so it cannot send real voice format. Its TOS (priority mark) option is not
+  used: Windows ignores a program's own mark.
+- Not done: two machines, a real one-way link.
+
+## Review of the one-way code (30 November 2026)
+
+An independent read of oneway.py, mgen_run.py and the MGEN changes found 15 things; each is fixed with a check, except as noted.
+The worst: a restarted sender's run was reported as the old one; a link with 5, 10, 20 or 40 ms time slots was called "voice
+treated differently" though it treated both alike (call always left 6.67 ms before look-alike); the drift line took a filled link
+for clock drift; a receiver left running silently took all the traffic; a stream blocked entirely gave no verdict; the chance
+assumed every second independent. MGEN counts as lost only what its own log says it sent.
+With MGEN each packet leaves at a random moment within its interval (JITTER 0.49): no false alarm in 210 simulated runs over
+5 to 100 ms time slots with the streams 1, 3 and 8 ms apart; at 0.25 there were up to 10 in 10. Many short flows instead, one a
+second, made MGEN send some 30 s late in a 40 s run; 15 s runs did not show it, so the checks now include a 90 s run.
+Left as it is: MGEN stamps packets with Windows' clock, so a correction of the clock mid-run looks like a change of delay; it is
+now watched for at both ends and reported. MGEN cannot choose an adapter for an ordinary address; the sender now refuses. The
+checks on neighbouring seconds are on made-up data (9 false alarms in 2000 at a likeness of 0.6).
 
 Still to check:
 

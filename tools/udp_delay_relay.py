@@ -48,6 +48,7 @@ class Relay:
         self.stopping = threading.Event()
         self.threads: list[threading.Thread] = []
         self.counts = {"out": 0, "out_lost": 0, "back": 0, "back_lost": 0}
+        self.dropped: list[tuple[str, bytes]] = []    # ("out" or "back", the first bytes) of every packet lost on purpose
 
     @staticmethod
     def _later(delay: float, send, data: bytes, address: tuple) -> None:
@@ -74,12 +75,14 @@ class Relay:
                 self.counts["out"] += 1
                 if self.random.random() < self.out_loss:
                     self.counts["out_lost"] += 1
+                    self.dropped.append(("out", data[:32]))
                     continue
                 self._later(self.out, self.back.sendto, data, self.target)
             elif self.client is not None:
                 self.counts["back"] += 1
                 if self.random.random() < self.back_loss:
                     self.counts["back_lost"] += 1
+                    self.dropped.append(("back", data[:32]))
                     continue
                 self._later(self.back_delay, self.front.sendto, data, self.client)
 

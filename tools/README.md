@@ -22,6 +22,33 @@ two machines or a real link yet.
 | Are ping, UDP and TCP treated alike? | nothing | `.\test-trippy FAR-IP` | never run |
 | Many hops over hours | nothing | PingTracer, then export CSV | home network |
 
+## Everything as Jupyter notebooks
+
+In `notebooks`, for running the whole set again on a test bed:
+
+1. Copy `link-test-tools` to the test bed and to the far machine.
+2. On the test bed: Python 3.15, then `py -3.15 -m pip install -r notebooks\requirements.txt`.
+3. Open the `notebooks` folder in VS Code (Jupyter extension) and choose Python 3.15 as the kernel.
+4. Put the far machine's address and a label in `settings.py`, start the far ends, and run `00_start_here`.
+
+| Notebook | What it does |
+|---|---|
+| `00_start_here` | Is everything here, and does the far machine answer? |
+| `01_each_way` | Delay, jitter and loss each way, irtt and twampy side by side, deeper analysis |
+| `02_phone_call` | Call-shaped stream and score, and the score with delay added on paper |
+| `03_busy_link` | Delay idle and full (Crusader); a call with the link quiet and full |
+| `04_ping_udp_tcp` | Ping, UDP and TCP side by side (Trippy, Administrator) |
+| `05_pingtracer_recording` | Any PingTracer CSV: report, histograms, spikes, deeper analysis |
+| `06_desk_rehearsal` | Known delays and losses on a pretend link, read back by three tools; two pretend calls |
+| `07_check_the_tools` | Every built-in check, published packages, planted answers, large recordings |
+| `08_compare_runs` | Every run so far, side by side |
+
+Each run keeps its settings, data and pictures in `results\notebooks\<date> <test>`, and its headline figures in
+`results\notebooks\all_runs.csv`. With `FAR_END = "127.0.0.1"` both ends run on one PC and are started for you (a rehearsal).
+
+All nine were run end to end on one PC on 30 November 2026. Not run: two machines; Trippy (its reader has only seen
+made-up files). Not in the notebooks: PingTracer itself (the app and its closing crash), and the tools only read about.
+
 Ports the far machine must let in: irtt UDP 2112, twampy UDP 20001, Crusader TCP and
 UDP 35481. Windows may ask about the firewall the first time.
 
@@ -57,7 +84,7 @@ clumped loss planted, to see what a positive result looks like.
 
 ## Testing ideas
 
-These are ideas, not results. None has been run. "Needs" says what stands in the way.
+These are ideas, not results. None has been run on a real link. "Needs" says what stands in the way.
 
 ### A. First, prove the tools on two machines
 
@@ -75,9 +102,9 @@ here). So each of these is run twice: link quiet, then link full.
 
 | # | Idea | How | What it would show | Needs |
 |---|---|---|---|---|
-| B1 | Ping, UDP and TCP, quiet | `.\test-trippy FAR-IP` | The starting point: are the three already different? | You to allow Administrator; a reader for its files (not written) |
+| B1 | Ping, UDP and TCP, quiet | notebook `04_ping_udp_tcp` | The starting point: are the three already different? | You to allow Administrator |
 | B2 | The same, link full | Start `crusader\crusader.exe test FAR-IP` in one window, B1 in another | The kind whose delay and loss get worse least is the one being favoured | Crusader's far end; overlap the two by hand |
-| B3 | Call-shaped stream, quiet and full | `.\test-voip FAR-IP 30` alone, then during a Crusader load | Whether call-sized packets ride through a full link better than the load does | as B2 |
+| B3 | Call-shaped stream, quiet and full | notebook `03_busy_link` | Whether call-sized packets ride through a full link better than the load does | as B2 |
 | B4 | Does the port matter? | Far end: `irtt\irtt.exe server -b :5004`. Here: `.\test-voip FAR-IP:5004`, then the usual port | Some networks sort traffic by port number. Same score on both ports means this one does not | nothing |
 | B5 | Marked as voice against unmarked | The same test with and without a voice mark on the packets | Whether the network honours the mark | You to set a QoS policy as Administrator; a far end that is not irtt's Windows server (it answers "no DSCP support") |
 | B6 | Real call against call-shaped | A real-call tool (pjsua or StarTrinity SIP Tester) and `.\test-voip`, same link, link full | Your point: whether real VoIP messages are treated better than look-alike packets | A real-call tool; none is set up |
@@ -120,6 +147,8 @@ A sensible order: A1, A2, A3, then B1 to B4, then C1.
 | `voip_score.py` | Call-shaped stream and call score |
 | `ping_report.py`, `ping_histogram.py`, `ping_spikes.py`, `ping_deep.py` | Report, histogram, spikes, deeper analysis |
 | `ping_twoway.py` | Our own two-way probe (the ready-made tools replaced it) |
+| `trippy_stats.py` | Reads Trippy's saved runs |
+| `made_up_record.py` | Writes a recording with planted answers |
 | `udp_delay_relay.py` | A pretend link with a set delay and loss each way, for checking the tools |
 | `test_*.py` | Checks, with made-up data of known contents |
 

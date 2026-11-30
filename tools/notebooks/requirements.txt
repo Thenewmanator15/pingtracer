@@ -1,0 +1,6 @@
+numpy
+matplotlib
+ipykernel
+scipy
+astropy
+allantools

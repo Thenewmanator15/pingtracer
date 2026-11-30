@@ -328,12 +328,25 @@ and a 12-byte RTP header) and scores each direction with the simplified E-model:
   (Microsoft: "Deprecating old QoS APIs"); it needs an Administrator QoS policy. irtt's Windows server also
   answers "no IPv4 DSCP support available". Never run across two machines or a real link.
 
+## Loss counts and the relay (30 November 2026)
+
+The relay's own count can be one or two above a tool's. Measured with the relay keeping what it dropped (four seeds each):
+the difference was always the tool's session messages (irtt's open or close, the two-way script's closing question), never a
+probe. Counting probes only, every run matched, with one irtt probe at the very end given as "direction unknown".
+
+## Crusader with the link full (30 November 2026)
+
+First loaded runs, both ends on this PC: about 95 Gbit/s each way, round trip median 0.12 to 0.16 ms, idle or loaded. A
+call-shaped stream beside that load: R 92.6 quiet, 92.1 full, jitter 0.02 against 1.6 ms. This is one PC talking to itself
+and says nothing about a link; it shows the test runs.
+
 ## Other protocols: Trippy
 
 Trippy 0.13.0 (Apache-2.0) probes with ping, UDP or TCP. Measured: on Windows it refuses to run without
 Administrator ("privileges are required"; its no-privilege mode says "not supported on this platform").
-test-trippy.cmd asks for Administrator and runs all three at once; it has not been run, and nothing reads its
-JSON yet. Its release has no published checksum to compare the download against.
+test-trippy.cmd asks for Administrator and runs all three at once; it has not been run elevated (without it, all
+three start and refuse as expected). `trippy_stats.py` reads its JSON; checked only on made-up files in the layout of
+Trippy 0.13.0's source. Its release has no published checksum to compare the download against.
 
 ## Noted for later: StarTrinity's testers (28 November 2026)
 

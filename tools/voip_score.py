@@ -224,9 +224,8 @@ SURFACE, INK, INK_2, MUTED = "#fcfcfb", "#0b0b0b", "#52514e", "#898781"
 GRID, AXIS, SERIES, ACCENT = "#e1e0d9", "#c3c2b7", "#2a78d6", "#eb6834"
 
 
-def plot_call(legs: tuple[Leg, Leg], probes: list[Probe], title: str, path: Path) -> bool:
-    import matplotlib
-    matplotlib.use("Agg")
+def figure_call(legs: tuple[Leg, Leg], probes: list[Probe], title: str):
+    """The four-panel picture of a call as a matplotlib figure (plot_call() saves it to a file instead)."""
     import matplotlib.pyplot as plt
 
     colours = (SERIES, ACCENT)
@@ -303,6 +302,15 @@ def plot_call(legs: tuple[Leg, Leg], probes: list[Probe], title: str, path: Path
     ax.set_xlabel("points", color=INK_2, fontsize=9)
     ax.legend(frameon=False, fontsize=8.5, labelcolor=INK_2, loc="lower right", bbox_to_anchor=(1.0, 1.0), ncols=2)
 
+    return fig
+
+
+def plot_call(legs: tuple[Leg, Leg], probes: list[Probe], title: str, path: Path) -> bool:
+    import matplotlib
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+
+    fig = figure_call(legs, probes, title)
     fig.savefig(path, dpi=130, facecolor=SURFACE)
     plt.close(fig)
     return True

@@ -1,0 +1,150 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Link test walkthrough</title>
+<style>
+:root { --bg:#fcfcfb; --ink:#0b0b0b; --ink2:#52514e; --line:#d9d8d0; --card:#fff; --client:#2a78d6; --server:#c9501f; --soft:#f1f0ea; --code:#f1f0ea; }
+@media (prefers-color-scheme: dark) { :root { --bg:#191918; --ink:#f2f1ec; --ink2:#b5b3ab; --line:#3b3a37; --card:#232321; --client:#6aa7ee; --server:#f08a5d; --soft:#2a2927; --code:#2d2c2a; } }
+* { box-sizing:border-box; }
+body { margin:0; background:var(--bg); color:var(--ink); font:16px/1.5 "Segoe UI", system-ui, sans-serif; }
+main { max-width:980px; margin:0 auto; padding:28px 16px 60px; }
+h1 { font-size:30px; line-height:1.2; margin:0 0 4px; }
+h2 { font-size:21px; margin:40px 0 10px; }
+p { margin:6px 0 10px; }
+.sub { color:var(--ink2); }
+svg { width:100%; height:auto; display:block; margin:18px 0 4px; }
+table { border-collapse:collapse; width:100%; }
+.wide { overflow-x:auto; }
+th, td { text-align:left; padding:7px 12px 7px 0; border-bottom:1px solid var(--line); vertical-align:top; }
+th { color:var(--ink2); font-weight:600; font-size:14px; }
+code, pre { font-family:Consolas, monospace; background:var(--code); border-radius:4px; }
+code { padding:1px 5px; font-size:.92em; }
+pre { padding:10px 12px; overflow-x:auto; margin:8px 0; font-size:14px; line-height:1.45; }
+.two { display:grid; grid-template-columns:1fr 1fr; gap:16px; }
+@media (max-width:760px) { .two { grid-template-columns:1fr; } }
+.card { background:var(--card); border:1px solid var(--line); border-radius:8px; padding:14px 18px; min-width:0; }
+.card h3 { margin:0 0 6px; font-size:18px; }
+.c h3 { color:var(--client); } .s h3 { color:var(--server); }
+ol { margin:6px 0; padding-left:22px; } li { margin:5px 0; }
+label { display:block; padding:5px 0; border-bottom:1px solid var(--line); }
+label:last-child { border-bottom:0; }
+.see { color:var(--ink2); }
+</style>
+</head>
+<body><main>
+<h1>Link test walkthrough</h1>
+<p class="sub">Two Windows machines, one at each end of the link. Tick things off as you go; nothing is saved.</p>
+
+<svg viewBox="0 0 940 300" role="img" aria-label="The client runs the numbered notebooks; the server runs server.ipynb or start-server.cmd; between them UDP 2112, UDP 20001, TCP and UDP 35481, and ping">
+  <g font-family="Segoe UI, sans-serif" fill="var(--ink)">
+    <rect x="10" y="30" width="270" height="240" rx="10" fill="var(--card)" stroke="var(--client)" stroke-width="2"/>
+    <text x="30" y="64" font-size="21" font-weight="600" fill="var(--client)">Client</text>
+    <text x="30" y="88" font-size="14" fill="var(--ink2)">your test bed</text>
+    <text x="30" y="130" font-size="16">VS Code</text>
+    <text x="30" y="156" font-size="16">settings.py: server addresses</text>
+    <text x="30" y="182" font-size="16">notebooks 00 to 08</text>
+    <text x="30" y="208" font-size="16">results and pictures</text>
+    <rect x="660" y="30" width="270" height="240" rx="10" fill="var(--card)" stroke="var(--server)" stroke-width="2"/>
+    <text x="680" y="64" font-size="21" font-weight="600" fill="var(--server)">Server</text>
+    <text x="680" y="88" font-size="14" fill="var(--ink2)">the far end of the link</text>
+    <text x="680" y="130" font-size="16">server.ipynb in VS Code</text>
+    <text x="680" y="156" font-size="14" fill="var(--ink2)">or</text>
+    <text x="680" y="182" font-size="16">start-server.cmd, no VS Code</text>
+    <text x="680" y="208" font-size="16">firewall lets the ports in</text>
+    <g stroke="var(--ink2)" stroke-width="1.5">
+      <line x1="288" y1="82" x2="652" y2="82"/><line x1="288" y1="136" x2="652" y2="136"/><line x1="288" y1="190" x2="652" y2="190"/><line x1="288" y1="244" x2="652" y2="244" stroke-dasharray="5 4"/>
+    </g>
+    <g fill="var(--ink2)"><path d="M652 82l-9-5v10zM652 136l-9-5v10zM652 190l-9-5v10zM652 244l-9-5v10zM288 82l9-5v10zM288 136l9-5v10zM288 190l9-5v10zM288 244l9-5v10z"/></g>
+    <g font-size="15" text-anchor="middle">
+      <text x="470" y="74">irtt: UDP 2112</text><text x="470" y="128">twampy: UDP 20001</text>
+      <text x="470" y="182">Crusader: TCP and UDP 35481</text><text x="470" y="236">ping, and Trippy's own UDP and TCP</text>
+    </g>
+  </g>
+</svg>
+
+<h2>1. What to bring</h2>
+<div class="wide"><table>
+<tr><th></th><th>Client</th><th>Server with VS Code</th><th>Server without</th></tr>
+<tr><td><code>link-test-tools.zip</code> (programs, notebooks, Python packages)</td><td>yes</td><td>yes</td><td>yes</td></tr>
+<tr><td>Python 3.15 installer, ordinary 64-bit</td><td>yes</td><td>yes</td><td>only for twampy (3.11 or newer)</td></tr>
+<tr><td>VS Code, with its Python and Jupyter extensions</td><td>yes</td><td>yes</td><td>no</td></tr>
+<tr><td>Someone who can say yes to Administrator</td><td>for Trippy</td><td>for the firewall</td><td>for the firewall</td></tr>
+<tr><td>An IP address that the other end can reach</td><td>yes</td><td>yes</td><td>yes</td></tr>
+</table></div>
+<p class="sub">No internet there: the zip has everything except Python, VS Code and its two extensions. Get those beforehand. The extensions install from <code>.vsix</code> files (Extensions, the … menu, Install from VSIX). That route has not been tried here.</p>
+
+<h2>2. Set up, once on each machine</h2>
+<div class="two">
+<div class="card c"><h3>Client</h3>
+<label><input type="checkbox"> If the zip was downloaded: right-click it, Properties, Unblock</label>
+<label><input type="checkbox"> Unzip it, for example to <code>C:\link-test-tools</code></label>
+<label><input type="checkbox"> Install Python 3.15 (with the <code>py</code> launcher)</label>
+<label><input type="checkbox"> Double-click <code>notebooks\setup.cmd</code>. <span class="see">It ends with "Ready".</span></label>
+<label><input type="checkbox"> In VS Code: File, Open Folder, <code>notebooks</code></label>
+</div>
+<div class="card s"><h3>Server</h3>
+<label><input type="checkbox"> Unblock and unzip, the same</label>
+<label><input type="checkbox"> With VS Code: Python, <code>setup.cmd</code> and Open Folder, the same</label>
+<label><input type="checkbox"> Without: nothing more (Python only if you want twampy)</label>
+</div>
+</div>
+
+<h2>3. Start the server</h2>
+<div class="two">
+<div class="card s"><h3>With VS Code</h3><ol>
+<li>Open <code>server.ipynb</code>.</li>
+<li>Top right: Select Kernel, <code>.venv</code>.</li>
+<li>Run All. Allow irtt, Crusader and Python if the firewall asks.</li>
+<li>Note the address it prints. <span class="see">All three rows say "running".</span></li>
+<li>Leave it open.</li></ol></div>
+<div class="card s"><h3>Without</h3><ol>
+<li>Double-click <code>start-server.cmd</code>.</li>
+<li>Allow irtt, Crusader and Python if the firewall asks.</li>
+<li>Note the address it prints.</li>
+<li>Leave its windows open. Close them to stop.</li></ol></div>
+</div>
+<p class="sub">Several networks on the server? Set <code>LISTEN_ON</code> in its <code>settings.py</code> to the address on the link being tested (with <code>server.ipynb</code> only).</p>
+
+<h2>4. Point the client at it</h2>
+<div class="card c"><p>In <code>settings.py</code> on the client, then save:</p>
+<pre>SERVERS = {
+    "this PC": "127.0.0.1",
+    "link A": "10.0.0.2",      # your name, your server's address
+}
+SERVER = "link A"              # the one to test now
+LABEL = ""                     # a note kept with the results, such as "raining"</pre>
+<p>No Python on the server? Also set <code>USE_TWAMPY = False</code>.</p></div>
+
+<h2>5. Run the notebooks</h2>
+<p>Open each one, choose the <code>.venv</code> kernel the first time, then Run All.</p>
+<div class="wide"><table>
+<tr><th>Order</th><th>Notebook</th><th>Needs the server</th><th>Time</th><th>What you should see</th></tr>
+<tr><td>1</td><td><code>00_start_here</code></td><td>yes</td><td>seconds</td><td>READY, or a list of what to fix</td></tr>
+<tr><td>2</td><td><code>07_check_the_tools</code></td><td>no</td><td>3 min</td><td>ALL PASSED</td></tr>
+<tr><td>3</td><td><code>06_desk_rehearsal</code></td><td>no</td><td>4 min</td><td>Loss matched the relay's own count in every run</td></tr>
+<tr><td>4</td><td><code>01_each_way</code></td><td>yes</td><td>3 min</td><td>Delay, jitter and loss each way, by two tools</td></tr>
+<tr><td>5</td><td><code>02_phone_call</code></td><td>yes</td><td>2 min</td><td>A call score, R, for each direction</td></tr>
+<tr><td>6</td><td><code>03_busy_link</code></td><td>yes</td><td>3 min</td><td>Delay and a call, link quiet and full. <b>It fills the link.</b></td></tr>
+<tr><td>7</td><td><code>04_ping_udp_tcp</code></td><td>the machine only</td><td>2 min</td><td>Ping, UDP and TCP compared. Set <code>RUN_NOW = True</code>; choose Yes to Administrator</td></tr>
+<tr><td>8</td><td><code>08_compare_runs</code></td><td>no</td><td>seconds</td><td>Every run so far, by server</td></tr>
+<tr><td>any</td><td><code>05_pingtracer_recording</code></td><td>no</td><td>1 min</td><td>A PingTracer CSV analysed</td></tr>
+</table></div>
+<p>Next link or next day: change <code>SERVER</code> or <code>LABEL</code>, save, run 01 to 04 again. Everything is kept in <code>results\notebooks</code>.</p>
+
+<h2>6. If something is wrong</h2>
+<div class="wide"><table>
+<tr><th>What you see</th><th>What to do</th></tr>
+<tr><td>A server says NO in <code>00</code></td><td>Is it running there? Is the address right? Is the port in the picture let through its firewall, and any router between?</td></tr>
+<tr><td>The firewall never asked, or was told no</td><td>On the server: Windows Security, Firewall, Allow an app through firewall: irtt, crusader, python</td></tr>
+<tr><td>"STOPPED: is it already running"</td><td>Another window has the port. Close <code>start-server.cmd</code>'s windows or the other notebook</td></tr>
+<tr><td>"These notebooks need Python 3.15"</td><td>Top right: Select Kernel, <code>.venv</code></td></tr>
+<tr><td>No <code>.venv</code> to choose</td><td>Run <code>setup.cmd</code>, then reopen the folder. Check the folder opened is <code>notebooks</code></td></tr>
+<tr><td>A program "is missing" or "is not the file that was packed"</td><td>Antivirus may have taken it. Unzip again</td></tr>
+<tr><td>One direction reads below zero</td><td>The two clocks disagree. Round trip, jitter and loss are still right</td></tr>
+</table></div>
+
+<h2>What has been tried</h2>
+<p>On one PC, 30 November 2026: every notebook in VS Code, server and client together, and set-up with no internet from an empty environment. <b>Not tried:</b> two separate machines, Trippy with Administrator, and VS Code's extensions from <code>.vsix</code> files. None of it can yet say whether the network gives real calls priority.</p>
+</main></body></html>

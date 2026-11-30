@@ -10,6 +10,7 @@ if sys.version_info < (3, 15):
 import atexit
 import contextlib
 import csv
+import hashlib
 import html
 import importlib
 import json
@@ -30,9 +31,10 @@ sys.path.insert(0, str(SCRIPTS))
 import settings
 
 IRTT, CRUSADER, TRIPPY, TWAMPY_SRC = (ROOT / "irtt" / "irtt.exe", ROOT / "crusader" / "crusader.exe", ROOT / "trippy" / "trip.exe", ROOT / "twampy" / "src")
+PINGTRACER = ROOT / "pingtracer" / "PingTracer.exe"
 BASE = ROOT / "results" / "notebooks"
 RUNS = BASE / "all_runs.csv"
-RUN_COLUMNS = ("when", "label", "far_end", "test", "measure", "value")
+RUN_COLUMNS = ("when", "label", "server", "far_end", "test", "measure", "value")
 
 STARTED = datetime.now()
 FOLDER: Path | None = None
@@ -49,14 +51,16 @@ def begin(test: str, link: bool = True) -> Path:
     """Makes this run's results folder and says what is about to be tested.  link=False: nothing is sent to the far end."""
     global FOLDER, TEST, STARTED, _pictures
     importlib.reload(settings)          # so a saved change to settings.py counts from the next run of this cell
+    if link and not settings.FAR_END:
+        raise ValueError(f"SERVER = {settings.SERVER!r} in settings.py is not one of the names in SERVERS ({', '.join(settings.SERVERS)}), or has no address.")
     STARTED, TEST, _pictures = datetime.now(), test, 0
     FOLDER = BASE / f"{STARTED:%Y-%m-%d %H-%M-%S} {test}"
     FOLDER.mkdir(parents=True, exist_ok=True)
     (FOLDER / "settings.json").write_text(json.dumps({k: v for k, v in vars(settings).items() if k.isupper()}, indent=2), encoding="utf-8")
     if link and rehearsal():
-        print("REHEARSAL: both ends are on this PC, so these figures say nothing about a link. Set FAR_END in settings.py for a real run.")
+        print("REHEARSAL: both ends are on this PC, so these figures say nothing about a link. Choose another SERVER in settings.py for a real run.")
     if link:
-        print(f"far end {settings.FAR_END}   label: {settings.LABEL}")
+        print(f"server: {settings.SERVER} at {settings.FAR_END}" + (f"   label: {settings.LABEL}" if settings.LABEL else ""))
     print(f"results: {FOLDER}")
     return FOLDER
 
@@ -69,7 +73,7 @@ def record(measures: dict[str, float]) -> None:
         if new:
             writer.writerow(RUN_COLUMNS)
         for name, value in measures.items():
-            writer.writerow((f"{STARTED:%Y-%m-%d %H:%M:%S}", settings.LABEL, settings.FAR_END, TEST, name, "" if value is None else f"{value:.4f}"))
+            writer.writerow((f"{STARTED:%Y-%m-%d %H:%M:%S}", settings.LABEL, settings.SERVER, settings.FAR_END, TEST, name, "" if value is None else f"{value:.4f}"))
 
 
 # ---------------------------------------------------------------------- the far end
@@ -126,7 +130,42 @@ def _tie_to_kernel(process: subprocess.Popen) -> None:
     kernel32.AssignProcessToJobObject(_job, w.HANDLE(int(process._handle)))
 
 
-# ----------------------------------------------------------- being the far machine
+def programs() -> tuple[list[tuple], list[str]]:
+    """Is every program in the folder, the same as when it was packed, and does it start?  (rows for a table, what is wrong)"""
+    from twampy_stats import BOOTSTRAP
+    packed = {}
+    listing = ROOT / "programs.sha256"
+    if listing.exists():
+        packed = {name: digest for digest, name in (line.split("  ", 1) for line in listing.read_text().splitlines() if line.strip())}
+    wanted = (("irtt", IRTT, [IRTT, "version"]), ("Crusader", CRUSADER, [CRUSADER, "--version"]), ("Trippy", TRIPPY, [TRIPPY, "--version"]),
+              ("twampy", TWAMPY_SRC / "twampy" / "__main__.py", [sys.executable, "-I", "-c", BOOTSTRAP, TWAMPY_SRC, "--version"]), ("PingTracer", PINGTRACER, None))
+    rows, wrong = [], []
+    for name, path, command in wanted:
+        if not path.exists():
+            rows.append((name, "MISSING", "", "", str(path)))
+            wrong.append(f"{name} is missing: copy the whole link-test-tools folder again (the programs are not in the git repository)")
+            continue
+        relative = path.relative_to(ROOT).as_posix()
+        same = "not listed" if relative not in packed else "yes" if hashlib.sha256(path.read_bytes()).hexdigest() == packed[relative] else "NO"
+        says = "not tried (a window)"
+        if command:
+            try:
+                done = subprocess.run([str(c) for c in command], capture_output=True, text=True, errors="replace", timeout=30, stdin=subprocess.DEVNULL)
+                says = ((done.stdout or done.stderr).strip().splitlines() or [""])[0] if done.returncode == 0 else f"FAILED: {(done.stderr or done.stdout).strip()[:80]}"
+            except (OSError, subprocess.TimeoutExpired) as why:
+                says = f"FAILED: {why}"
+        if same == "NO":
+            wrong.append(f"{name} is not the file that was packed: copy the folder again")
+        if says.startswith("FAILED"):
+            wrong.append(f"{name} does not start ({says}). Windows or antivirus may be blocking it")
+        rows.append((name, "found", same, says, str(path)))
+    return rows, wrong
+
+
+PROGRAM_HEADINGS = ("program", "", "as packed", "it says", "where")
+
+
+# ----------------------------------------------------------- being the server
 
 
 class Server:
@@ -140,10 +179,13 @@ class Server:
     def start(self) -> None:
         from twampy_stats import BOOTSTRAP
         importlib.reload(settings)
+        listen = settings.LISTEN_ON.strip()
+        if listen and listen not in addresses():
+            raise ValueError(f"LISTEN_ON = {listen!r} in settings.py is not an address of this machine ({', '.join(addresses())}).")
         folder = Path(tempfile.gettempdir()) / "link-test-server"
         folder.mkdir(exist_ok=True)
-        commands = {"irtt": [IRTT, "server", "-b", f":{settings.IRTT_PORT}"],
-                    "twampy": [sys.executable, "-I", "-u", "-c", BOOTSTRAP, TWAMPY_SRC, "responder", f":{settings.TWAMPY_PORT}"],
+        commands = {"irtt": [IRTT, "server", "-b", f"{listen}:{settings.IRTT_PORT}"],
+                    "twampy": [sys.executable, "-I", "-u", "-c", BOOTSTRAP, TWAMPY_SRC, "responder", f"{listen}:{settings.TWAMPY_PORT}"],
                     "crusader": [CRUSADER, "serve", "--port", settings.CRUSADER_PORT]}
         for name, command in commands.items():
             if name in self.processes and self.processes[name].poll() is None:
@@ -208,9 +250,9 @@ def twampy_answers(address: str) -> str:
     return "" if any(p.fate == ANSWERED for p in probes) else "no reply"
 
 
-def crusader_answers() -> str:
+def crusader_answers(address: str) -> str:
     try:
-        socket.create_connection((settings.FAR_END, settings.CRUSADER_PORT), timeout=5).close()
+        socket.create_connection((address, settings.CRUSADER_PORT), timeout=5).close()
         return ""
     except OSError as why:
         return str(why)
@@ -227,7 +269,7 @@ def far_end(tool: str):
     try:
         problem = check(tool)
         if problem:
-            raise RuntimeError(f"{tool} did not answer at {settings.FAR_END} ({problem}). On the far machine run server.ipynb (or far-end-{tool}.cmd), and allow it through the firewall there.")
+            raise RuntimeError(f"{tool} did not answer at {settings.SERVER}, {settings.FAR_END} ({problem}). On the far machine run server.ipynb (or far-end-{tool}.cmd), and allow it through the firewall there.")
         yield
     finally:
         if process is not None:
@@ -235,12 +277,14 @@ def far_end(tool: str):
             process.wait()
 
 
-def check(tool: str) -> str:
+def check(tool: str, address: str | None = None) -> str:
+    """Empty if the server's far end of this tool answers, else why not."""
+    address = address or settings.FAR_END
     if tool == "irtt":
-        return irtt_answers(f"{settings.FAR_END}:{settings.IRTT_PORT}")
+        return irtt_answers(f"{address}:{settings.IRTT_PORT}")
     if tool == "twampy":
-        return twampy_answers(f"{settings.FAR_END}:{settings.TWAMPY_PORT}")
-    return crusader_answers()
+        return twampy_answers(f"{address}:{settings.TWAMPY_PORT}")
+    return crusader_answers(address)
 
 
 # ------------------------------------------------------------------ running the tools

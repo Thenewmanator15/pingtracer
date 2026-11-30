@@ -30,7 +30,13 @@ In `notebooks`, for running the whole set again on a test bed:
 2. Client (the test bed): install Python 3.15, run `notebooks\setup.cmd`, open the `notebooks` folder in VS Code
    (Python and Jupyter extensions) and choose the `.venv` kernel.
 3. Server (the far machine): the same, then run `server.ipynb`. Or, with no VS Code there, `start-server.cmd`.
-4. Client: put the server's address and a label in `settings.py`, save, and run `00_start_here`.
+4. Client: in `settings.py` add the server to `SERVERS` (a name and an IP address; as many as you have), set `SERVER` to
+   the one to test, save, and run `00_start_here`, which checks every one. On a server with several networks,
+   `LISTEN_ON` in its own `settings.py` picks the address irtt and twampy listen on.
+
+Every program is in the folder (irtt, Crusader, Trippy, twampy, PingTracer); nothing is downloaded, and nothing is
+installed but Python and its packages. `00_start_here` checks each is there, unchanged (`programs.sha256`) and starts.
+The programs are not in the git repository, so copy the folder rather than cloning.
 
 | Needed on the server | For `server.ipynb` | For `start-server.cmd` |
 |---|---|---|
@@ -55,7 +61,7 @@ Either machine can be either end: to swap, run `server.ipynb` on the other one.
 | `08_compare_runs` | Every run so far, side by side |
 
 Each run keeps its settings, data and pictures in `results\notebooks\<date> <test>`, and its headline figures in
-`results\notebooks\all_runs.csv`. With `FAR_END = "127.0.0.1"` both ends run on one PC and are started for you (a rehearsal).
+`results\notebooks\all_runs.csv`. With `SERVER = "this PC"` both ends run on one PC and are started for you (a rehearsal).
 
 All were run end to end on one PC on 30 November 2026, also inside VS Code, with the server and the client as separate notebooks. Not run: two machines; Trippy (its reader has only seen
 made-up files). Not in the notebooks: PingTracer itself (the app and its closing crash), and the tools only read about.
@@ -148,6 +154,7 @@ A sensible order: A1, A2, A3, then B1 to B4, then C1.
 - `twampy` 1.3.2 source (BSD-3-Clause; runs with Python, nothing to install)
 - `crusader` 0.3.2 (MIT or Apache-2.0); `crusader-gui.exe` is its window version
 - `trippy` 0.13.0 (Apache-2.0)
+- `pingtracer`: PingTracer with your changes (needs .NET Framework 4.7.2 or newer)
 - `scripts`: the Python scripts, a notebook, and `NOTES.md`. They need Python 3.15
   with NumPy and Matplotlib; the checks also use SciPy, Astropy and AllanTools.
 

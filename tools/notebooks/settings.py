@@ -1,7 +1,16 @@
 """The only file to edit before running the notebooks.  Save it, then run the notebook again from its first cell."""
 
-FAR_END = "127.0.0.1"      # the far machine's address.  127.0.0.1 = rehearsal: both ends on this PC, started for you
-LABEL = "rehearsal"        # a name for this set-up ("bench, link A", "raining"), kept with every result
+# ---- on the client: the servers you have, each with its IPv4 address (or network name), and which one to test
+SERVERS = {
+    "this PC": "127.0.0.1",          # a rehearsal: both ends on this PC, started for you
+    # "link A": "10.0.0.2",          # take the # away and put your own name and address
+    # "link B": "10.0.1.2",
+}
+SERVER = "this PC"         # one of the names above
+LABEL = ""                 # anything else worth noting ("raining"), kept with every result
+
+# ---- on the server: which of its own addresses to listen on.  "" = all of them
+LISTEN_ON = ""             # irtt and twampy keep to this address; Crusader always listens on all of them
 
 SECONDS = 60               # length of the each-way test
 TWAMPY_PROBES = 300        # probes for the cross-check (10 a second, at most 9999)
@@ -16,3 +25,5 @@ USE_TWAMPY = True          # False if the far machine has no Python: 01 then run
 
 # Ports the far-end programs listen on (these are what the far-end-*.cmd files use)
 IRTT_PORT, TWAMPY_PORT, CRUSADER_PORT = 2112, 20001, 35481
+
+FAR_END = SERVERS.get(SERVER, "").strip()      # worked out; not for editing

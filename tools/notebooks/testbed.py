@@ -11,6 +11,7 @@ import atexit
 import contextlib
 import csv
 import html
+import importlib
 import json
 import socket
 import subprocess
@@ -29,7 +30,6 @@ sys.path.insert(0, str(SCRIPTS))
 import settings
 
 IRTT, CRUSADER, TRIPPY, TWAMPY_SRC = (ROOT / "irtt" / "irtt.exe", ROOT / "crusader" / "crusader.exe", ROOT / "trippy" / "trip.exe", ROOT / "twampy" / "src")
-REHEARSAL = settings.FAR_END in ("127.0.0.1", "localhost")
 BASE = ROOT / "results" / "notebooks"
 RUNS = BASE / "all_runs.csv"
 RUN_COLUMNS = ("when", "label", "far_end", "test", "measure", "value")
@@ -40,14 +40,20 @@ TEST = ""
 _pictures = 0
 
 
+def rehearsal() -> bool:
+    """True when both ends are on this PC."""
+    return settings.FAR_END in ("127.0.0.1", "localhost")
+
+
 def begin(test: str, link: bool = True) -> Path:
     """Makes this run's results folder and says what is about to be tested.  link=False: nothing is sent to the far end."""
     global FOLDER, TEST, STARTED, _pictures
+    importlib.reload(settings)          # so a saved change to settings.py counts from the next run of this cell
     STARTED, TEST, _pictures = datetime.now(), test, 0
     FOLDER = BASE / f"{STARTED:%Y-%m-%d %H-%M-%S} {test}"
     FOLDER.mkdir(parents=True, exist_ok=True)
     (FOLDER / "settings.json").write_text(json.dumps({k: v for k, v in vars(settings).items() if k.isupper()}, indent=2), encoding="utf-8")
-    if link and REHEARSAL:
+    if link and rehearsal():
         print("REHEARSAL: both ends are on this PC, so these figures say nothing about a link. Set FAR_END in settings.py for a real run.")
     if link:
         print(f"far end {settings.FAR_END}   label: {settings.LABEL}")
@@ -83,9 +89,99 @@ atexit.register(stop_all)
 
 
 def start(command: list, **options) -> subprocess.Popen:
-    process = subprocess.Popen([str(c) for c in command], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, **options)
+    options = {"stdin": subprocess.DEVNULL, "stdout": subprocess.DEVNULL, "stderr": subprocess.DEVNULL, **options}
+    process = subprocess.Popen([str(c) for c in command], **options)
+    _tie_to_kernel(process)
     _running.append(process)
     return process
+
+
+_job = None
+
+
+def _tie_to_kernel(process: subprocess.Popen) -> None:
+    """Asks Windows to end the process when this kernel ends, however it ends, so nothing is left holding a port."""
+    global _job
+    if sys.platform != "win32":
+        return
+    import ctypes
+    from ctypes import wintypes as w
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel32.CreateJobObjectW.restype = w.HANDLE
+    kernel32.CreateJobObjectW.argtypes = (w.LPVOID, w.LPCWSTR)
+    kernel32.SetInformationJobObject.argtypes = (w.HANDLE, ctypes.c_int, w.LPVOID, w.DWORD)
+    kernel32.AssignProcessToJobObject.argtypes = (w.HANDLE, w.HANDLE)
+    if _job is None:
+        class Basic(ctypes.Structure):
+            _fields_ = [("a", ctypes.c_int64), ("b", ctypes.c_int64), ("LimitFlags", w.DWORD), ("c", ctypes.c_size_t), ("d", ctypes.c_size_t),
+                        ("e", w.DWORD), ("f", ctypes.c_size_t), ("g", w.DWORD), ("h", w.DWORD)]
+
+        class Extended(ctypes.Structure):
+            _fields_ = [("Basic", Basic), ("io", ctypes.c_uint64 * 6), ("i", ctypes.c_size_t), ("j", ctypes.c_size_t), ("k", ctypes.c_size_t), ("l", ctypes.c_size_t)]
+
+        limits = Extended()
+        limits.Basic.LimitFlags = 0x2000          # end the processes when the job's last handle closes
+        _job = kernel32.CreateJobObjectW(None, None)
+        kernel32.SetInformationJobObject(_job, 9, ctypes.byref(limits), ctypes.sizeof(limits))
+    kernel32.AssignProcessToJobObject(_job, w.HANDLE(int(process._handle)))
+
+
+# ----------------------------------------------------------- being the far machine
+
+
+class Server:
+    """Runs all three far ends on this machine, for server.ipynb."""
+
+    def __init__(self) -> None:
+        self.processes: dict[str, subprocess.Popen] = {}
+        self.logs: dict[str, Path] = {}
+        self.began: dict[str, datetime] = {}
+
+    def start(self) -> None:
+        from twampy_stats import BOOTSTRAP
+        importlib.reload(settings)
+        folder = Path(tempfile.gettempdir()) / "link-test-server"
+        folder.mkdir(exist_ok=True)
+        commands = {"irtt": [IRTT, "server", "-b", f":{settings.IRTT_PORT}"],
+                    "twampy": [sys.executable, "-I", "-u", "-c", BOOTSTRAP, TWAMPY_SRC, "responder", f":{settings.TWAMPY_PORT}"],
+                    "crusader": [CRUSADER, "serve", "--port", settings.CRUSADER_PORT]}
+        for name, command in commands.items():
+            if name in self.processes and self.processes[name].poll() is None:
+                continue
+            self.logs[name] = folder / f"{name}.log"
+            with open(self.logs[name], "wb") as log:
+                self.processes[name] = start(command, stdout=log, stderr=subprocess.STDOUT)
+            self.began[name] = datetime.now()
+        time.sleep(2)
+        self.status()
+
+    def status(self) -> None:
+        ports = {"irtt": f"UDP {settings.IRTT_PORT}", "twampy": f"UDP {settings.TWAMPY_PORT}", "crusader": f"TCP and UDP {settings.CRUSADER_PORT}"}
+        rows = []
+        for name, process in self.processes.items():
+            lines = [line.strip() for line in self.logs[name].read_text(encoding="utf-8", errors="replace").splitlines() if line.strip() and "NoDSCPSupport" not in line]
+            running = process.poll() is None
+            rows.append((name, ports[name], f"running since {self.began[name]:%H:%M:%S}" if running else "STOPPED: is it already running in another window?",
+                         lines[-1][:90] if lines else ""))
+        table(("", "port", "", "last thing it said"), rows)
+
+    def stop(self) -> None:
+        for process in self.processes.values():
+            if process.poll() is None:
+                process.kill()
+                process.wait()
+        self.processes.clear()
+        print("stopped")
+
+
+def addresses() -> list[str]:
+    """This machine's IPv4 addresses, the one it uses for its network first (others are often virtual adapters such as WSL's)."""
+    found = sorted({info[4][0] for info in socket.getaddrinfo(socket.gethostname(), None, socket.AF_INET)})
+    with contextlib.suppress(OSError), socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as probe:
+        probe.connect(("192.0.2.1", 9))          # a documentation address; connecting a UDP socket sends nothing
+        main = probe.getsockname()[0]
+        found = [main] + [a for a in found if a != main]
+    return found
 
 
 def irtt_server(port: int) -> subprocess.Popen:
@@ -124,14 +220,14 @@ def crusader_answers() -> str:
 def far_end(tool: str):
     """In a rehearsal starts the tool's far end here and stops it afterwards; otherwise checks that the real one answers."""
     process = None
-    if REHEARSAL:
+    if rehearsal():
         process = {"irtt": lambda: irtt_server(settings.IRTT_PORT), "twampy": lambda: twampy_responder(settings.TWAMPY_PORT),
                    "crusader": lambda: start([CRUSADER, "serve"])}[tool]()
         time.sleep(1.5)
     try:
         problem = check(tool)
         if problem:
-            raise RuntimeError(f"{tool} did not answer at {settings.FAR_END} ({problem}). On the far machine start far-end-{tool}.cmd and allow it through the firewall.")
+            raise RuntimeError(f"{tool} did not answer at {settings.FAR_END} ({problem}). On the far machine run server.ipynb (or far-end-{tool}.cmd), and allow it through the firewall there.")
         yield
     finally:
         if process is not None:
@@ -235,6 +331,29 @@ def show_file(path: Path | None) -> None:
         display(Image(filename=str(path), width=900))
 
 
+def run_trippy() -> bool:
+    """Starts test-trippy.cmd (Windows asks for Administrator) and waits for its three files."""
+    import trippy_stats
+    results = ROOT / "results"
+    results.mkdir(exist_ok=True)
+    before = set(trippy_stats.runs(results))
+    subprocess.Popen(["cmd", "/c", "start", "", str(ROOT / "test-trippy.cmd"), settings.FAR_END, str(settings.TRIPPY_ROUNDS), str(settings.TRIPPY_TCP_PORT)])
+    print("Choose Yes when Windows asks. Waiting for Trippy to finish (Interrupt stops the waiting)...")
+    deadline = time.monotonic() + settings.TRIPPY_ROUNDS + 90       # at most 1 s a round
+    while time.monotonic() < deadline:
+        for stamp, kinds in trippy_stats.runs(results).items():
+            if stamp not in before and len(kinds) == 3:
+                print(f"finished: {stamp}")
+                return True
+        for problem in results.glob("trippy *.err"):
+            if problem.stat().st_mtime > STARTED.timestamp() and problem.stat().st_size:
+                print(f"{problem.name}: {problem.read_text(errors='replace').strip()}")
+                return False
+        time.sleep(1)
+    print("Nothing was saved. Was the Administrator question answered with No?")
+    return False
+
+
 def two(value: float | None) -> str:
     return "-" if value is None or value != value else f"{value:.2f}"
 
@@ -247,7 +366,7 @@ def summary_rows(sides: dict) -> list[tuple]:
 SUMMARY_HEADINGS = ("", "probes", "loss %", "fastest", "median", "95%", "worst 1%", "max", "jitter")
 
 
-def bars(groups: list[str], series: dict[str, list[float]], title: str, unit: str):
+def bars(groups: list[str], series: dict[str, list[float]], title: str, unit: str, places: int = 2):
     """Grouped horizontal bars with the value at the end of each."""
     import matplotlib.pyplot as plt
     from voip_score import ACCENT, AXIS, GRID, INK, INK_2, SERIES, SURFACE
@@ -258,10 +377,10 @@ def bars(groups: list[str], series: dict[str, list[float]], title: str, unit: st
     ax.set_facecolor(SURFACE)
     top = max((v for values in series.values() for v in values if v == v), default=1) or 1
     for i, (name, values) in enumerate(series.items()):
-        places = [r + (i - (len(series) - 1) / 2) * height for r in range(rows)]
-        ax.barh(places, values, height=height, color=colours[i], edgecolor=SURFACE, linewidth=2, label=name)
-        for y, v in zip(places, values):
-            ax.text((v if v == v else 0) + top * 0.01, y, two(v), va="center", fontsize=8.5, color=INK_2)
+        rows_at = [r + (i - (len(series) - 1) / 2) * height for r in range(rows)]
+        ax.barh(rows_at, values, height=height, color=colours[i], edgecolor=SURFACE, linewidth=2, label=name)
+        for y, v in zip(rows_at, values):
+            ax.text((v if v == v else 0) + top * 0.01, y, f"{v:.{places}f}" if v == v else "-", va="center", fontsize=8.5, color=INK_2)
     ax.set_yticks(range(rows), groups)
     ax.invert_yaxis()
     ax.set_xlim(0, top * 1.15)
@@ -278,7 +397,7 @@ def bars(groups: list[str], series: dict[str, list[float]], title: str, unit: st
     return fig
 
 
-def analyse(csv_path: Path, only: str | None = None) -> None:
+def analyse(csv_path: Path) -> None:
     """Histograms, spikes and the deeper analysis of one recording, shown in the notebook."""
     import ping_deep
     import ping_export
@@ -286,11 +405,13 @@ def analyse(csv_path: Path, only: str | None = None) -> None:
     import ping_spikes
     hosts = ping_export.read_export(csv_path)
     spikes = ping_spikes.analyse(hosts)
-    print(ping_spikes.report(spikes, ping_spikes.relate(hosts, spikes)))
+    # How hosts moved together is only worth printing for separate hosts: a round trip contains its own outbound and inbound.
+    one_link = all(host.endswith(("outbound", "inbound", "round trip")) for host in hosts)
+    print(ping_spikes.report(spikes, [] if one_link else ping_spikes.relate(hosts, spikes)))
     show(ping_spikes.figure_spikes(hosts, spikes), "spikes")
     for host, pings in hosts.items():
-        if only and only not in host:
-            continue
+        if one_link and host.endswith("round trip"):
+            continue                    # the two directions say everything the round trip does
         times = ping_export.choose_times(pings)
         show(ping_histogram.figure_host(ping_export.summarise(host, pings), pings, times), f"histogram {host}")
         deep = ping_deep.analyse_host(host, pings, times)

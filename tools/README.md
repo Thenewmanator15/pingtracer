@@ -26,13 +26,24 @@ two machines or a real link yet.
 
 In `notebooks`, for running the whole set again on a test bed:
 
-1. Copy `link-test-tools` to the test bed and to the far machine.
-2. On the test bed: Python 3.15, then `py -3.15 -m pip install -r notebooks\requirements.txt`.
-3. Open the `notebooks` folder in VS Code (Jupyter extension) and choose Python 3.15 as the kernel.
-4. Put the far machine's address and a label in `settings.py`, start the far ends, and run `00_start_here`.
+1. Copy `link-test-tools` to both machines (not the `notebooks\.venv` folder, if there is one).
+2. Client (the test bed): install Python 3.15, run `notebooks\setup.cmd`, open the `notebooks` folder in VS Code
+   (Python and Jupyter extensions) and choose the `.venv` kernel.
+3. Server (the far machine): the same, then run `server.ipynb`. Or, with no VS Code there, `start-server.cmd`.
+4. Client: put the server's address and a label in `settings.py`, save, and run `00_start_here`.
+
+| Needed on the server | For `server.ipynb` | For `start-server.cmd` |
+|---|---|---|
+| Folders | all of `link-test-tools` | `irtt`, `crusader`, `twampy` and the two `.cmd` files |
+| Python | 3.15 and `setup.cmd` | none; 3.11 or newer for twampy (else `USE_TWAMPY = False` on the client) |
+| VS Code | yes | no |
+| Firewall | UDP 2112, UDP 20001, TCP and UDP 35481, ping | the same |
+
+Either machine can be either end: to swap, run `server.ipynb` on the other one.
 
 | Notebook | What it does |
 |---|---|
+| `server` | On the far machine: be the other end of every test |
 | `00_start_here` | Is everything here, and does the far machine answer? |
 | `01_each_way` | Delay, jitter and loss each way, irtt and twampy side by side, deeper analysis |
 | `02_phone_call` | Call-shaped stream and score, and the score with delay added on paper |
@@ -46,7 +57,7 @@ In `notebooks`, for running the whole set again on a test bed:
 Each run keeps its settings, data and pictures in `results\notebooks\<date> <test>`, and its headline figures in
 `results\notebooks\all_runs.csv`. With `FAR_END = "127.0.0.1"` both ends run on one PC and are started for you (a rehearsal).
 
-All nine were run end to end on one PC on 30 November 2026. Not run: two machines; Trippy (its reader has only seen
+All were run end to end on one PC on 30 November 2026, also inside VS Code, with the server and the client as separate notebooks. Not run: two machines; Trippy (its reader has only seen
 made-up files). Not in the notebooks: PingTracer itself (the app and its closing crash), and the tools only read about.
 
 Ports the far machine must let in: irtt UDP 2112, twampy UDP 20001, Crusader TCP and

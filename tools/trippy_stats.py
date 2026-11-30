@@ -69,13 +69,19 @@ def read(path: str | Path, kind: str | None = None) -> Trace:
     return Trace(kind, content["info"]["target"]["ip"], hops)
 
 
-def newest_run(folder: str | Path) -> dict[str, Trace]:
-    """The latest run in a folder: {"icmp": Trace, ...}, with whichever kinds were saved."""
+def runs(folder: str | Path) -> dict[str, list[tuple[str, Path]]]:
+    """Every saved run in a folder: {"2026-11-30_09-00-00": [("icmp", path), ...]}, leaving out empty files."""
     found: dict[str, list[tuple[str, Path]]] = {}
     for path in Path(folder).glob("trippy *.json"):
         match = FILE_NAME.search(path.name)
         if match and path.stat().st_size:
             found.setdefault(match["stamp"], []).append((match["kind"], path))
+    return found
+
+
+def newest_run(folder: str | Path) -> dict[str, Trace]:
+    """The latest run in a folder: {"icmp": Trace, ...}, with whichever kinds were saved."""
+    found = runs(folder)
     if not found:
         return {}
     paths = dict(found[max(found)])

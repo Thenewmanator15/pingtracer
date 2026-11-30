@@ -254,10 +254,10 @@ def figure_call(legs: tuple[Leg, Leg], probes: list[Probe], title: str):
             values = np.array(values) - min(values)
             ax.plot(seconds, values, ".", ms=2.5, color=colour, label=f"{leg.name} (buffer {leg.buffer_ms:.0f} ms)")
             ax.axhline(leg.buffer_ms, color=colour, linewidth=1, linestyle="--")
-    ax.set_title("How much later than the fastest packet each one arrived", loc="left", fontsize=10.5, color=INK)
+    ax.set_title("How much later than the fastest packet each one arrived", loc="left", fontsize=10.5, color=INK, pad=22)
     ax.set_xlabel("seconds into the test", color=INK_2, fontsize=9)
     ax.set_ylabel("ms", color=INK_2, fontsize=9)
-    ax.legend(frameon=False, fontsize=8.5, labelcolor=INK_2, loc="upper right")
+    ax.legend(frameon=False, fontsize=8.5, labelcolor=INK_2, loc="lower right", bbox_to_anchor=(1.0, 1.0), ncols=2, markerscale=3)
 
     # 2. the score for every buffer
     ax = axes[0, 1]

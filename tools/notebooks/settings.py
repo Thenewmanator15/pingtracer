@@ -18,6 +18,17 @@ CALL_SECONDS = 60          # length of the phone-call test
 LOAD_SECONDS = 10          # how long each busy-link test fills the link
 BUSY_CALL_SECONDS = 20     # length of the call while the link is full
 
+# ---- a one-way link: oneway_sender.ipynb and oneway_receiver.ipynb (nothing comes back).  Only the sender reads these four
+ONEWAY_TO = "127.0.0.1"    # the receiver's address; or a multicast address such as "239.255.77.7" (see oneway_sender)
+ONEWAY_SECONDS = 60        # length of each part
+ONEWAY_LOAD_MBIT = 0       # above 0: a second part with this many Mbit/s beside the streams, to fill the link
+ONEWAY_FROM = ""           # this machine's address to send from; "" = Windows chooses
+# the receiver reads these
+ONEWAY_LISTEN_ON = ""      # this machine's address to listen on; "" = all
+ONEWAY_GROUP = ""          # the multicast address, if the sender uses one
+ONEWAY_WAIT = 600          # how long to wait for the sender, in seconds
+ONEWAY_DELAY_MS = 0        # the link's own delay, if known, for the call score; a one-way test cannot measure it
+
 TRIPPY_ROUNDS = 240        # about 4 a second
 TRIPPY_TCP_PORT = 80       # a port that is open on the far machine
 

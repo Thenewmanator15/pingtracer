@@ -392,6 +392,23 @@ Wehe (made for exactly that comparison) and a real call from PJSUA2 or SIPp meas
 A paper found Wehe's HTTPS replays were not classified correctly by one commercial shaper
 (<https://arxiv.org/pdf/2102.04196.pdf>), so its verdicts need the same care as ours.
 
+## One-way links: oneway.py (30 November 2026)
+
+Looked for first: MGEN (US Naval Research Laboratory, open source) sends and logs UDP one way; its page gives Windows only as
+a build from source (<https://www.nrl.navy.mil/itd/ncs/products/mgen>). iperf2 has one-way UDP; whether it copes with no
+return path at all was not found. irtt, twampy, Crusader and Trippy need replies.
+
+Measured on this PC (`test_oneway.py`): through the relay, exactly the packets dropped are reported lost, in all three
+streams; delay 50.6 ms for 50 set; no packet sent back on any port; 20 Mbit/s asked, 20.0 left and arrived; multicast
+arrives; Wireshark reads the call stream as G.711 RTP with none missing. Drift line equals SciPy's linear program, the
+comparison's chance equals SciPy's permutation test (0.0041 against 0.0040). A voice stream set 13% less lossy and 5 ms
+quicker is seen; equal treatment is not called different.
+Found: on one PC a difference of 0.02 ms between the two equal streams came out at chance 0.0002, so a difference in delay
+counts only from 0.5 ms up. That figure is a choice, not derived; the two machines joined by a cable would give a better one.
+The drift method is Moon, Skelly and Towsley (1999), from memory; the arithmetic is checked, the paper was not re-read.
+From memory, not checked here: that Windows will not send to a neighbour whose ARP answer never comes.
+Not done: two machines, a real one-way link, a truly missing return path.
+
 Still to check:
 
 - [ ] irtt for OpenWrt 25.12. The OpenWrt package page refused an automated read.

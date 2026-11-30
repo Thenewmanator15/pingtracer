@@ -135,7 +135,33 @@ LABEL = ""                     # a note kept with the results, such as "raining"
 </table></div>
 <p>Next link or next day: change <code>SERVER</code> or <code>LABEL</code>, save, run 01 to 04 again. Everything is kept in <code>results\notebooks</code>.</p>
 
-<h2>6. If something is wrong</h2>
+<h2>6. A link that only goes one way</h2>
+<svg viewBox="0 0 940 170" role="img" aria-label="The sender runs oneway_sender; traffic goes one way to the receiver, which runs oneway_receiver; nothing comes back">
+  <g font-family="Segoe UI, sans-serif" fill="var(--ink)">
+    <rect x="10" y="20" width="250" height="130" rx="10" fill="var(--card)" stroke="var(--client)" stroke-width="2"/>
+    <text x="30" y="54" font-size="21" font-weight="600" fill="var(--client)">Sender</text>
+    <text x="30" y="90" font-size="16">oneway_sender.ipynb</text><text x="30" y="116" font-size="14" fill="var(--ink2)">started second</text>
+    <rect x="680" y="20" width="250" height="130" rx="10" fill="var(--card)" stroke="var(--server)" stroke-width="2"/>
+    <text x="700" y="54" font-size="21" font-weight="600" fill="var(--server)">Receiver</text>
+    <text x="700" y="90" font-size="16">oneway_receiver.ipynb</text><text x="700" y="116" font-size="14" fill="var(--ink2)">started first; gives the results</text>
+    <line x1="270" y1="78" x2="664" y2="78" stroke="var(--ink2)" stroke-width="2"/><path d="M672 78l-11-6v12z" fill="var(--ink2)"/>
+    <text x="470" y="66" font-size="15" text-anchor="middle">probe, real voice format, look-alike</text>
+    <text x="470" y="104" font-size="14" text-anchor="middle" fill="var(--ink2)">UDP 47900 to 47903 and 5004; nothing comes back</text>
+  </g>
+</svg>
+<div class="two">
+<div class="card s"><h3>Receiver, first</h3><ol>
+<li>Let Python in through the firewall on those ports.</li>
+<li>Run All in <code>oneway_receiver</code>. <span class="see">It says "listening" and waits.</span></li>
+<li>When the sender finishes, the results appear.</li></ol></div>
+<div class="card c"><h3>Sender, second</h3><ol>
+<li>In <code>settings.py</code>: <code>ONEWAY_TO</code> = the receiver's address.</li>
+<li>Run All in <code>oneway_sender</code>.</li>
+<li>Second run: <code>ONEWAY_LOAD_MBIT</code> a little above the link's speed, to fill it.</li></ol></div>
+</div>
+<p class="sub">No router at the sender's end? Windows may send nothing, because it first asks who has the address and no answer can come. Use multicast instead: <code>ONEWAY_TO = "239.255.77.7"</code> and <code>ONEWAY_FROM</code> on the sender, <code>ONEWAY_GROUP</code> the same and <code>ONEWAY_LISTEN_ON</code> on the receiver.</p>
+
+<h2>7. If something is wrong</h2>
 <div class="wide"><table>
 <tr><th>What you see</th><th>What to do</th></tr>
 <tr><td>A server says NO in <code>00</code></td><td>Is it running there? Is the address right? Is the port in the picture let through its firewall, and any router between?</td></tr>
@@ -144,9 +170,10 @@ LABEL = ""                     # a note kept with the results, such as "raining"
 <tr><td>"These notebooks need Python 3.15"</td><td>Top right: Select Kernel, <code>.venv</code></td></tr>
 <tr><td>No <code>.venv</code> to choose</td><td>Run <code>setup.cmd</code>, then reopen the folder. Check the folder opened is <code>notebooks</code></td></tr>
 <tr><td>A program "is missing" or "is not the file that was packed"</td><td>Antivirus may have taken it. Unzip again</td></tr>
+<tr><td>"Nothing arrived" on a one-way link</td><td>Receiver started first? Firewall? Address? Then try multicast, above</td></tr>
 <tr><td>One direction reads below zero</td><td>The two clocks disagree. Round trip, jitter and loss are still right</td></tr>
 </table></div>
 
 <h2>What has been tried</h2>
-<p>On one PC, 30 November 2026: every notebook in VS Code, server and client together, and, with internet blocked, the Python packages into an empty environment and the extensions into an empty VS Code. <b>Not tried:</b> two separate machines, Trippy with Administrator, and running the Python and VS Code installers (their signatures are valid). None of it can yet say whether the network gives real calls priority.</p>
+<p>On one PC, 30 November 2026: every notebook in VS Code, server and client together, and, with internet blocked, the Python packages into an empty environment and the extensions into an empty VS Code. <b>Not tried:</b> two separate machines, Trippy with Administrator, and running the Python and VS Code installers (their signatures are valid). The one-way pair ran on one PC only. Its look-alike comparison is the one test here that can show voice being treated differently, for RTP without call set-up.</p>
 </main></body></html>

@@ -65,7 +65,7 @@ def begin(test: str, link: bool = True) -> Path:
     return FOLDER
 
 
-def record(measures: dict[str, float]) -> None:
+def record(measures: dict[str, float], server: str | None = None, far: str | None = None, label: str | None = None) -> None:
     """Adds this run's headline figures to all_runs.csv, which 08_compare_runs.ipynb reads."""
     new = not RUNS.exists()
     with open(RUNS, "a", newline="", encoding="utf-8") as f:
@@ -73,7 +73,8 @@ def record(measures: dict[str, float]) -> None:
         if new:
             writer.writerow(RUN_COLUMNS)
         for name, value in measures.items():
-            writer.writerow((f"{STARTED:%Y-%m-%d %H:%M:%S}", settings.LABEL, settings.SERVER, settings.FAR_END, TEST, name, "" if value is None else f"{value:.4f}"))
+            writer.writerow((f"{STARTED:%Y-%m-%d %H:%M:%S}", settings.LABEL if label is None else label,
+                             settings.SERVER if server is None else server, settings.FAR_END if far is None else far, TEST, name, "" if value is None else f"{value:.4f}"))
 
 
 # ---------------------------------------------------------------------- the far end

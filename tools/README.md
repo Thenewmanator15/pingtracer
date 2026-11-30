@@ -36,6 +36,11 @@ In `notebooks`, for running the whole set again on a test bed:
    the one to test, save, and run `00_start_here`, which checks every one. On a server with several networks,
    `LISTEN_ON` in its own `settings.py` picks the address irtt and twampy listen on.
 
+**A link that carries traffic one way only** (nothing can come back): `oneway_receiver` on one machine, then
+`oneway_sender` on the other. irtt, twampy, Crusader and Trippy all need replies and cannot run there. It sends a probe
+stream, a voice stream in real RTP G.711 format and an identical look-alike side by side, and the receiver gives loss,
+gaps, jitter, change of delay and whether voice was treated differently. Ports: UDP 47900 to 47903 and 5004.
+
 Every program is in the folder (irtt, Crusader, Trippy, twampy, PingTracer), and so are the Python packages (`wheels`,
 66 files from PyPI, for ordinary 64-bit Python 3.15 on Windows): `setup.cmd` installs them without internet. `installers` holds Python 3.15.0, VS Code 1.148.0 and its Python and Jupyter
 extensions (`install-extensions.cmd` adds those), as downloaded on 30 November 2026 from python.org, Microsoft and the
@@ -171,6 +176,7 @@ A sensible order: A1, A2, A3, then B1 to B4, then C1.
 | `ping_twoway.py` | Our own two-way probe (the ready-made tools replaced it) |
 | `trippy_stats.py` | Reads Trippy's saved runs |
 | `made_up_record.py` | Writes a recording with planted answers |
+| `oneway.py` | One-way link: sender, receiver and analysis |
 | `udp_delay_relay.py` | A pretend link with a set delay and loss each way, for checking the tools |
 | `test_*.py` | Checks, with made-up data of known contents |
 

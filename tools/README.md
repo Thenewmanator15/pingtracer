@@ -37,9 +37,9 @@ In `notebooks`, for running the whole set again on a test bed:
    `LISTEN_ON` in its own `settings.py` picks the address irtt and twampy listen on.
 
 Every program is in the folder (irtt, Crusader, Trippy, twampy, PingTracer), and so are the Python packages (`wheels`,
-66 files from PyPI, for ordinary 64-bit Python 3.15 on Windows): `setup.cmd` installs them without internet. Not in the
-folder, so to be brought on a machine without internet: the Python 3.15 installer, and VS Code with its Python and
-Jupyter extensions (a server can do without all three: `start-server.cmd`). `00_start_here` checks each is there, unchanged (`programs.sha256`) and starts.
+66 files from PyPI, for ordinary 64-bit Python 3.15 on Windows): `setup.cmd` installs them without internet. `installers` holds Python 3.15.0, VS Code 1.148.0 and its Python and Jupyter
+extensions (`install-extensions.cmd` adds those), as downloaded on 30 November 2026 from python.org, Microsoft and the
+VS Code Marketplace; `files.sha256` lists them. A server can do without all of these: `start-server.cmd`. `00_start_here` checks each is there, unchanged (`programs.sha256`) and starts.
 The programs are not in the git repository, so copy the folder rather than cloning.
 
 | Needed on the server | For `server.ipynb` | For `start-server.cmd` |

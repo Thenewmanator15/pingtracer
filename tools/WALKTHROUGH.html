@@ -67,26 +67,28 @@ label:last-child { border-bottom:0; }
 <h2>1. What to bring</h2>
 <div class="wide"><table>
 <tr><th></th><th>Client</th><th>Server with VS Code</th><th>Server without</th></tr>
-<tr><td><code>link-test-tools.zip</code> (programs, notebooks, Python packages)</td><td>yes</td><td>yes</td><td>yes</td></tr>
-<tr><td>Python 3.15 installer, ordinary 64-bit</td><td>yes</td><td>yes</td><td>only for twampy (3.11 or newer)</td></tr>
-<tr><td>VS Code, with its Python and Jupyter extensions</td><td>yes</td><td>yes</td><td>no</td></tr>
+<tr><td><code>link-test-tools.zip</code>: everything, installers included</td><td>yes</td><td>yes</td><td>yes</td></tr>
+<tr><td>From it: Python 3.15</td><td>yes</td><td>yes</td><td>only for twampy (3.11 or newer)</td></tr>
+<tr><td>From it: VS Code and four extensions</td><td>yes</td><td>yes</td><td>no</td></tr>
 <tr><td>Someone who can say yes to Administrator</td><td>for Trippy</td><td>for the firewall</td><td>for the firewall</td></tr>
 <tr><td>An IP address that the other end can reach</td><td>yes</td><td>yes</td><td>yes</td></tr>
 </table></div>
-<p class="sub">No internet there: the zip has everything except Python, VS Code and its two extensions. Get those beforehand. The extensions install from <code>.vsix</code> files (Extensions, the … menu, Install from VSIX). That route has not been tried here.</p>
+<p class="sub">No internet is needed on either machine. Both must be 64-bit Windows 10 or 11 (Windows on ARM has not been considered). The installers are for one user and may be blocked on a managed PC.</p>
 
 <h2>2. Set up, once on each machine</h2>
 <div class="two">
 <div class="card c"><h3>Client</h3>
 <label><input type="checkbox"> If the zip was downloaded: right-click it, Properties, Unblock</label>
 <label><input type="checkbox"> Unzip it, for example to <code>C:\link-test-tools</code></label>
-<label><input type="checkbox"> Install Python 3.15 (with the <code>py</code> launcher)</label>
+<label><input type="checkbox"> Run <code>installers\python-3.15.0-amd64.exe</code>; keep the <code>py</code> launcher ticked</label>
+<label><input type="checkbox"> Run <code>installers\VSCodeUserSetup-x64-1.148.0.exe</code>, if VS Code is not there</label>
+<label><input type="checkbox"> Double-click <code>installers\install-extensions.cmd</code>. <span class="see">It ends with "Done".</span></label>
 <label><input type="checkbox"> Double-click <code>notebooks\setup.cmd</code>. <span class="see">It ends with "Ready".</span></label>
 <label><input type="checkbox"> In VS Code: File, Open Folder, <code>notebooks</code></label>
 </div>
 <div class="card s"><h3>Server</h3>
 <label><input type="checkbox"> Unblock and unzip, the same</label>
-<label><input type="checkbox"> With VS Code: Python, <code>setup.cmd</code> and Open Folder, the same</label>
+<label><input type="checkbox"> With VS Code: all the client's steps, the same</label>
 <label><input type="checkbox"> Without: nothing more (Python only if you want twampy)</label>
 </div>
 </div>
@@ -146,5 +148,5 @@ LABEL = ""                     # a note kept with the results, such as "raining"
 </table></div>
 
 <h2>What has been tried</h2>
-<p>On one PC, 30 November 2026: every notebook in VS Code, server and client together, and set-up with no internet from an empty environment. <b>Not tried:</b> two separate machines, Trippy with Administrator, and VS Code's extensions from <code>.vsix</code> files. None of it can yet say whether the network gives real calls priority.</p>
+<p>On one PC, 30 November 2026: every notebook in VS Code, server and client together, and, with internet blocked, the Python packages into an empty environment and the extensions into an empty VS Code. <b>Not tried:</b> two separate machines, Trippy with Administrator, and running the Python and VS Code installers (their signatures are valid). None of it can yet say whether the network gives real calls priority.</p>
 </main></body></html>

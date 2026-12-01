@@ -461,6 +461,14 @@ address checker in the changed lines (it reports memory not freed at exit; wheth
 oneway.py runs on Linux (sender, receiver, statistics); the ping_ scripts need Python 3.15, which that Ubuntu lacks.
 Windows sending to Linux in WSL on the same PC: 4,400 of 4,400 packets, 10 of 10 Mbit/s. Two systems, one PC.
 
+## irtt's server on Windows (1 December 2026)
+
+Corrects the earlier note about `-b 127.0.0.1`: Go reports the loopback limit as -1 on Windows, and irtt uses it unchecked.
+Found with it: one UDP packet over 1,500 bytes stops an irtt server on Windows however it is started (1600, 3000, 9000 and 60000
+tried, sent only to this PC). irtt.exe in the folder is current master plus a fix: 200 strays of up to 60,000 bytes during a test,
+every reply arrived. Before it, a test server could be stopped by a stray packet: if a server had gone, that may be why.
+A test artefact on the way: a server whose output nobody reads blocks after about 4 KB of log and goes silent.
+
 Still to check:
 
 - [ ] irtt for OpenWrt 25.12. The OpenWrt package page refused an automated read.

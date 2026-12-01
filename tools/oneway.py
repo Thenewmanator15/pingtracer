@@ -179,7 +179,8 @@ def ports_free(ports, address: str = "") -> None:
     for port in ports:
         with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
             try:
-                sock.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+                if hasattr(socket, "SO_EXCLUSIVEADDRUSE"):          # Windows only; elsewhere a plain bind already refuses
+                    sock.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
                 sock.bind((address, port))
             except OSError as why:
                 raise RuntimeError(f"UDP port {port} cannot be used here ({why.strerror}). Another receiver is probably still running: restart its kernel, or end mgen.exe.") from None

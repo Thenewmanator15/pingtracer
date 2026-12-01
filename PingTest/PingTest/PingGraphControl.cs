@@ -260,10 +260,10 @@ namespace PingTracer
 			return outages;
 		}
 		/// <summary>
-		/// Header row matching the columns written by <see cref="WriteCsvRows"/>.  Sent and Received are local times to the microsecond; RoundTripMs is the operating system's figure in whole milliseconds; MeasuredMs is Received minus Sent as timed by this program; SentData and ReceivedData are the ping payload in hexadecimal.
+		/// Header row matching the columns written by <see cref="WriteCsvRows"/>.  Sent and Received are local times to the microsecond, followed by the offset from UTC in force at that moment; RoundTripMs is the operating system's figure in whole milliseconds; MeasuredMs is Received minus Sent as timed by this program; SentData and ReceivedData are the ping payload in hexadecimal.
 		/// </summary>
 		public const string CsvHeader = "Host,Sent,Received,Result,RoundTripMs,MeasuredMs,PayloadBytes,SentData,ReceivedData";
-		private const string csvTimeFormat = "yyyy-MM-dd HH:mm:ss.ffffff";
+		private const string csvTimeFormat = "yyyy-MM-dd HH:mm:ss.ffffffzzz";
 		/// <summary>
 		/// How many bytes of the payload are written in the SentData and ReceivedData columns when the reply matched what was sent.  A mismatched ping is always written in full.
 		/// </summary>

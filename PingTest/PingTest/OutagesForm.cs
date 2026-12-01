@@ -14,6 +14,7 @@ namespace PingTracer
 	public class OutagesForm : Form
 	{
 		private const string timeFormat = "yyyy-MM-dd HH:mm:ss";
+		private const string csvTimeFormat = timeFormat + "zzz";
 		private readonly NumericUpDown nudMinLost = new NumericUpDown();
 		private readonly Button btnRefresh = new Button();
 		private readonly Button btnSave = new Button();
@@ -132,7 +133,7 @@ namespace PingTracer
 		}
 
 		/// <summary>
-		/// Writes outages to a CSV file (Host, Started, Ended, Seconds, PingsLost, Ongoing).
+		/// Writes outages to a CSV file (Host, Started, Ended, Seconds, PingsLost, Ongoing).  Times are local, followed by the offset from UTC.
 		/// </summary>
 		public static void WriteCsv(string path, List<Outage> outages)
 		{
@@ -145,9 +146,9 @@ namespace PingTracer
 					writer.Write('"');
 					writer.Write(o.Host.Replace("\"", "\"\""));
 					writer.Write("\",");
-					writer.Write(o.Start.ToString(timeFormat, invariant));
+					writer.Write(o.Start.ToString(csvTimeFormat, invariant));
 					writer.Write(',');
-					writer.Write(o.End.ToString(timeFormat, invariant));
+					writer.Write(o.End.ToString(csvTimeFormat, invariant));
 					writer.Write(',');
 					writer.Write(o.Duration.TotalSeconds.ToString("0.###", invariant));
 					writer.Write(',');

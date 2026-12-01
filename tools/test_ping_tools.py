@@ -18,7 +18,7 @@ import tempfile
 from datetime import datetime, timedelta
 from pathlib import Path
 
-from ping_export import TIME_FORMATS, Ping, choose_times, find_outages, histogram, jitter, percentile, read_export, summarise
+from ping_export import Ping, choose_times, find_outages, histogram, jitter, percentile, read_export, summarise
 from ping_report import report, text_histogram
 
 SAMPLE_HOST = "sample [192.0.2.1]"
@@ -32,7 +32,7 @@ def write_sample(path: Path) -> None:
     and one reply at 200 whose fourth byte came back changed.
     """
     start = datetime(2026, 11, 26, 21, 0, 0)
-    stamp = TIME_FORMATS[0]
+    stamp = "%Y-%m-%d %H:%M:%S.%f"
     with open(path, "w", newline="", encoding="utf-8") as handle:
         writer = csv.writer(handle)
         writer.writerow(["Host", "Sent", "Received", "Result", "RoundTripMs", "MeasuredMs", "PayloadBytes", "SentData", "ReceivedData"])
@@ -220,9 +220,55 @@ def test_ping_tools() -> None:
     assert not checks.failures, checks.failures
 
 
+def zones(checks: Checks) -> None:
+    """Times with their offset from UTC: one recording across the hour when the clocks go back, and the older form beside it."""
+    import tempfile
+    from datetime import datetime, timedelta, timezone
+    import ping_deep
+    import ping_histogram
+    import ping_report
+    import ping_spikes
+    print()
+    print("Times with an offset from UTC")
+    header = "Host,Sent,Received,Result,RoundTripMs,MeasuredMs,PayloadBytes,SentData,ReceivedData"
+    start = datetime(2026, 10, 25, 0, 59, 0, tzinfo=timezone.utc)                       # 01:59 in London, a minute before 02:00 becomes 01:00
+    change = datetime(2026, 10, 25, 1, tzinfo=timezone.utc)
+    local = lambda utc: utc.astimezone(timezone(timedelta(hours=1 if utc < change else 0)))
+    full = lambda t: t.strftime("%Y-%m-%d %H:%M:%S.%f") + t.isoformat()[-6:]
+    with tempfile.TemporaryDirectory() as folder:
+        path = Path(folder) / "back.csv"
+        rows = []
+        for n in range(600):
+            sent = start + timedelta(seconds=0.2 * n)
+            if 300 <= n < 310:
+                rows.append(f"h,{full(local(sent))},,TimedOut,,,,,")
+            else:
+                rows.append(f"h,{full(local(sent))},{full(local(sent + timedelta(milliseconds=20 + n % 3)))},Success,{20 + n % 3},{20 + n % 3}.0,,,")
+        path.write_text("\n".join([header, *rows]) + "\n", encoding="utf-8-sig")
+        pings = read_export(path)["h"]
+        checks.check("two minutes across the change are two minutes", round((pings[-1].sent - pings[0].sent).total_seconds(), 6), 119.8)
+        checks.check("no gap where the hour repeats", round(max((b.sent - a.sent).total_seconds() for a, b in zip(pings, pings[1:])), 6), 0.2)
+        summary = summarise("h", pings)
+        checks.check("one outage found", len(summary.outages), 1)
+        text = ping_report.report(summary) + ping_spikes.report(ping_spikes.analyse({"h": pings}), None) + ping_deep.report(ping_deep.analyse_host("h", pings, choose_times(pings)))
+        checks.check("every report is written", round(float("01:59:00" in text), 6), 1)
+        try:
+            import matplotlib
+            matplotlib.use("Agg")
+            drawn = ping_histogram.figure_host(summary, pings, choose_times(pings)), ping_spikes.figure_spikes({"h": pings}, ping_spikes.analyse({"h": pings}))
+            checks.check("every picture is drawn", round(float(all(d is not None for d in drawn)), 6), 1)
+        except ImportError:
+            print("  skip the pictures: Matplotlib is not installed")
+        old = Path(folder) / "old.csv"
+        old.write_text(header + "\nh,2026-11-26 23:05:46.121892,2026-11-26 23:05:46.156304,Success,0,34.412,,,\nh,2026-11-26 23:05:47,,TimedOut,,,,,\n", encoding="utf-8")
+        older = read_export(old)["h"]
+        checks.check("the older form still reads", round((older[1].sent - older[0].sent).total_seconds(), 6), 0.878108)
+
+
 def main() -> int:
     checks = Checks()
     run(checks)
+    zones(checks)
     print()
     print("TESTS " + ("FAILED: " + ", ".join(checks.failures) if checks.failures else "PASSED"))
     return 1 if checks.failures else 0

@@ -448,6 +448,19 @@ Left as it is: MGEN stamps packets with Windows' clock, so a correction of the c
 now watched for at both ends and reported. MGEN cannot choose an adapter for an ordinary address; the sender now refuses. The
 checks on neighbouring seconds are on made-up data (9 false alarms in 2000 at a likeness of 0.6).
 
+## Times in PingTracer's CSV, and Linux (1 December 2026)
+
+Mathew's build writes the offset from UTC after each local time (`2026-11-30 23:58:45.330431+00:00`) in the ping and outage CSVs.
+Checked: a real 76-ping export; the hour the clocks go back (01:59:59.9+01:00 then 01:00:00.1+00:00); the Python scripts read
+both forms. The version bp2008 merged has no offset. Not run: saving the outage CSV (same format string).
+Not changed: the app's own outage durations subtract local times, so one spanning a clock change would be an hour out.
+
+NRL's current source with and without our fixes, Ubuntu 26.04 under WSL: protolib (CMake) and mgen (Makefile.linux) both build;
+500 of 500 unicast and 50 of 50 multicast-by-adapter packets arrive either way; 99 to 100% of gaps within 1 ms; nothing from the
+address checker in the changed lines (it reports memory not freed at exit; whether unchanged code does too was not checked). Mac not built.
+oneway.py runs on Linux (sender, receiver, statistics); the ping_ scripts need Python 3.15, which that Ubuntu lacks.
+Windows sending to Linux in WSL on the same PC: 4,400 of 4,400 packets, 10 of 10 Mbit/s. Two systems, one PC.
+
 Still to check:
 
 - [ ] irtt for OpenWrt 25.12. The OpenWrt package page refused an automated read.

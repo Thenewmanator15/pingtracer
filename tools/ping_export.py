@@ -37,7 +37,6 @@ REQUIRED_PYTHON = (3, 15)
 if sys.version_info < REQUIRED_PYTHON:
     raise SystemExit(f"These scripts need Python {REQUIRED_PYTHON[0]}.{REQUIRED_PYTHON[1]} or newer; this is {sys.version.split()[0]}. Run them with: py -{REQUIRED_PYTHON[0]}.{REQUIRED_PYTHON[1]}")
 
-TIME_FORMATS = ("%Y-%m-%d %H:%M:%S.%f", "%Y-%m-%d %H:%M:%S")
 SUCCESS_RESULTS = ("Success", "DataMismatch")
 
 
@@ -107,15 +106,17 @@ class Summary:
 
 
 def parse_time(text: str) -> datetime | None:
+    """Reads a time as it stands in the file, with its offset from UTC if one is written (exports from 1 December 2026 on).
+
+    With the offset, times on either side of the clocks changing subtract correctly; without it, they are taken as they read.
+    """
     text = (text or "").strip()
     if not text:
         return None
-    for fmt in TIME_FORMATS:
-        try:
-            return datetime.strptime(text, fmt)
-        except ValueError:
-            pass
-    raise ValueError(f"unrecognised time: {text!r}")
+    try:
+        return datetime.fromisoformat(text)
+    except ValueError:
+        raise ValueError(f"unrecognised time: {text!r}") from None
 
 
 def parse_number(text: str) -> float | None:

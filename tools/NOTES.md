@@ -469,6 +469,13 @@ tried, sent only to this PC). irtt.exe in the folder is current master plus a fi
 every reply arrived. Before it, a test server could be stopped by a stray packet: if a server had gone, that may be why.
 A test artefact on the way: a server whose output nobody reads blocks after about 4 KB of log and goes silent.
 
+## Other systems (1 December 2026)
+
+NRL's own checks on protolib#62: macOS, Ubuntu, Windows MSVC and MinGW all build. mgen with both changes, on GitHub's machines from
+a throwaway branch of the fork: macOS 15 (Intel) and FreeBSD 15.1 build, and 200 of 200 packets arrive, the same as without them.
+mgen on Apple-silicon Mac: still queued when written. irtt: the unfixed server on Linux is not stopped by strays up to 65,507 bytes, so the
+bug is Windows only as far as tested; the fix builds for ten systems and runs on Windows and Linux, not run on Mac or FreeBSD.
+
 Still to check:
 
 - [ ] irtt for OpenWrt 25.12. The OpenWrt package page refused an automated read.

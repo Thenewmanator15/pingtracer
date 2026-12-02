@@ -16,6 +16,8 @@ protolib/include/protoDefs.h
   4. stamps packets with GetSystemTimePreciseAsFileTime (Windows 8 or newer)
 protolib/src/common/protoApp.cpp
   5. never makes the message window or waits for Enter (this build is always run by a script)
+protolib/src/common/protoPipe.cpp
+  6a. "mgen instance NAME" keeps its registry entry under the current user, so it works without Administrator
 include/mgen*.h, src/common/mgen*.cpp
   6. lets a network adapter's whole Windows identifier (38 characters) be given; 15 was the limit
 
@@ -76,6 +78,9 @@ EDITS = {
          "                Win32RemoveStream(stream.GetOutdex());\n                stream.SetOutdex(-1);\n            }  \n            stream.ClearNotifyFlags();")),
     "protolib/src/common/protoApp.cpp": (
         ("    return ProtoMain(argc, argv, pauseForUser);\n}  // end Win32ProtoMainConsole()", "    return ProtoMain(argc, argv, false);\n}  // end Win32ProtoMainConsole()"),),
+    # "mgen instance NAME ..." (run-time control) records its port per user, so it works without Administrator
+    "protolib/src/common/protoPipe.cpp": (("RegOpenKeyEx(HKEY_LOCAL_MACHINE", "RegOpenKeyEx(HKEY_CURRENT_USER"),
+                                          ("RegCreateKeyEx(HKEY_LOCAL_MACHINE", "RegCreateKeyEx(HKEY_CURRENT_USER")),
     # room for a whole adapter identifier (38 characters), always ended properly
     "include/mgen.h": (
         ("strncpy(interface_name, interfaceName, 16)", NAME.format("interface_name", "interfaceName")), ("interface_name[16]", "interface_name[64]"),

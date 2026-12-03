@@ -108,7 +108,8 @@ def read_oneway(base: Path, since: datetime | None = None) -> list[OneWayHour]:
                         continue
                     flow = runs.setdefault(found[0], [{}])
                     current = flow[-1]
-                    if current and found[1] < max(current) - 1000:      # far below anything seen: not reordering, a restart
+                    # a restart numbers from 0 again: far below anything seen, or a number already seen but sent well later
+                    if current and (found[1] < max(current) - 1000 or (found[1] in current and found[2] / 1e9 - current[found[1]][0] > 10)):
                         current = {}
                         flow.append(current)
                     current[found[1]] = (found[2] / 1e9, (found[3] - found[2]) / 1e6)

@@ -12,7 +12,7 @@ Two machines: **here** (this PC, the client) and **far** (the other end of the l
 |---|---|---|
 | 0.1 | both | Copy `link-test-tools` to each machine. Run `notebooks\setup.cmd` (no internet needed). |
 | 0.2 | here | In `notebooks\settings.py`, put the far machine's address in `SERVERS` and set `SERVER` to its name. |
-| 0.3 | far | Allow in the firewall: UDP 2112 (irtt), UDP 20001 (twampy), TCP and UDP 35481 (Crusader), UDP 47900 to 47903 and 5004 (one-way), ping. Windows asks the first time each program listens; say yes. |
+| 0.3 | far | Allow in the firewall: UDP 2112 (irtt), UDP 20001 (twampy), TCP and UDP 35481 (Crusader), UDP 47900 to 47904 and 5004 (one-way and bidir), ping. The same UDP 47904 on this PC too, for bidir. Windows asks the first time each program listens; say yes. |
 | 0.4 | both | Clocks: `w32tm /resync` as Administrator on both, then `w32tm /stripchart /computer:time.windows.com /samples:5` on both. The offsets should agree within a few ms, or "delay each way" is off by the difference (round trip, loss and jitter are not affected). |
 | 0.5 | far | Share the `results` folder read-only to your own account (folder Properties, Sharing). Here, `robocopy \\FAR\results results\far /E /XO` copies only what is new. |
 | 0.6 | both | Set each PC not to sleep while plugged in (Settings, Power). This PC sleeps after 10 minutes now. |
@@ -75,8 +75,7 @@ Only programs that save as they go (see `README.md`):
 | Where | Program | Saves |
 |---|---|---|
 | far | `start-server.cmd` (irtt, Crusader, twampy servers) | nothing; lets the step 2 to 4 tests run whenever |
-| far | MGEN receiving | every packet: loss and change of delay, one way |
-| here | MGEN sending | |
+| both | `bidir.cmd OTHER-IP` (MGEN sending and receiving) | every packet each way, with send and arrival times: latency forward and back, and which way each loss went |
 | here | PingTracer, Log successes ticked, 1 a second | every ping to `Logs\PingTracer-Log-YYYY-MM.txt` |
 
 Then a 10-minute `02_phone_call` by hand at set times (C2: morning, evening, night, in rain) for the call score.

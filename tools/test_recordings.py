@@ -40,3 +40,10 @@ def test_reordering_is_not_a_restart(tmp_path):
     seqs[1500], seqs[1501] = seqs[1501], seqs[1500]
     expected, lost, _ = recordings.read_oneway(write(tmp_path, [line(2, s, T0 + s / 100) for s in seqs]))[0].streams["call"]
     assert (expected, lost) == (3000, 0)
+
+
+def test_short_run_restart_is_a_new_run(tmp_path):
+    first = [line(1, s, T0 + s / 10) for s in range(300)]
+    second = [line(1, s, T0 + 60 + s / 10) for s in range(200)]        # restarted after a short run: numbers overlap the first run's
+    expected, lost, _ = recordings.read_oneway(write(tmp_path, first + second))[0].streams["probe"]
+    assert (expected, lost) == (500, 0)

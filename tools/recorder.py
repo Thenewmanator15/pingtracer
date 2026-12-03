@@ -87,19 +87,30 @@ class Recorder:
     def log(self, text: str) -> None:
         line = f"{datetime.now():%Y-%m-%d %H:%M:%S} {text}"
         with self.lock:
-            self.log_file.write(line + "\n")
-            self.log_file.flush()
+            try:
+                self.log_file.write(line + "\n")
+                self.log_file.flush()
+            except (OSError, ValueError):
+                pass                          # a log that cannot be written must not stop the recording
 
     def note(self, job: str, **fields) -> None:
         with self.lock:
             self.status.setdefault(job, {"restarts": 0}).update(fields)
 
     def write_status(self) -> None:
+        """status.json, replaced whole.  Something else holding it open (a notebook, an editor, antivirus, OneDrive) makes the
+        replace fail for a moment on Windows; that is skipped and tried again next time, never allowed to stop the recording."""
         with self.lock:
             body = {"updated": datetime.now().isoformat(timespec="seconds"), "jobs": self.status, "folder": str(self.base)}
         temporary = self.base / "status.json.tmp"
-        temporary.write_text(json.dumps(body, indent=1), encoding="utf-8")
-        temporary.replace(self.base / "status.json")
+        try:
+            temporary.write_text(json.dumps(body, indent=1), encoding="utf-8")
+            os.replace(temporary, self.base / "status.json")
+            self.status_failures = 0
+        except OSError as why:
+            self.status_failures = getattr(self, "status_failures", 0) + 1
+            if self.status_failures in (1, 100, 1000):
+                self.log(f"could not update status.json ({why}); recording carries on")
 
     def day_folder(self, job: str) -> Path:
         folder = self.base / job.replace(" ", "-") / f"{datetime.now():%Y-%m-%d}"
@@ -153,6 +164,10 @@ class Recorder:
         while not self.stopping.is_set():
             folder = self.day_folder(job)
             name = folder / f"{datetime.now():%H-%M-%S}"          # irtt adds .json.gz itself
+            k = 2
+            while name.with_name(name.name + ".json.gz").exists() or name.with_name(name.name + ".said.txt").exists():
+                name = folder / f"{datetime.now():%H-%M-%S} ({k})"   # the clock went back (summer time ending): never overwrite
+                k += 1
             process = self.start(job, [IRTT, "client", "-Q", "-i", f"{interval_ms:g}ms", "-l", length, "-d", f"{minutes * 60:g}s", "-o", name, to],
                                  out=folder / f"{name.name}.said.txt")
             running.append((process, name, time.monotonic()))
@@ -332,9 +347,12 @@ class Recorder:
                 self.log("asked to stop")
                 self.stopping.set()
                 break
-            self.write_status()
+            try:
+                self.write_status()
+                awake(True)                   # renewed now and then, in case Windows forgot
+            except Exception as why:          # noqa: BLE001 -- the jobs keep recording whatever happens here
+                self.log(f"main loop: {why!r}; carrying on")
             self.sleep(5)
-            awake(True)                       # renewed now and then, in case Windows forgot
         if any(j in wanted for j in ("each way", "call")):
             self.log(f"waiting up to {float(getattr(self.s, 'RECORD_PIECE_MINUTES', 2)):g} minutes for the irtt pieces under way to save")
         for t in threads:

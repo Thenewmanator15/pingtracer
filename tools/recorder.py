@@ -9,7 +9,8 @@ Jobs, chosen by RECORD in notebooks/settings.py:
 
     "each way"        irtt, a probe every 100 ms, to SERVERS[SERVER]
     "call"            irtt, call-shaped (172 bytes every 20 ms), to SERVERS[SERVER]
-    "server"          the far end for both: irtt's server (on the other machine)
+    "server"          the far end, on the other machine: irtt's server, and Crusader's and twampy's, so that the
+                      notebooks' tests can connect whenever they are run
     "oneway send"     MGEN sending probe, call and look-alike to ONEWAY_TO without end
     "oneway receive"  MGEN receiving them (on the other machine)
 
@@ -22,7 +23,11 @@ also put a limit on that.  MGEN writes every packet as it goes (flush).  Every R
 (its run-time control, "mgen instance NAME output FILE"); restarting it instead lost up to 65 packets each time.
 
 Every program it starts is restarted if it stops.  Files go in RECORD_FOLDER/<job>/<date>/; status.json and recorder.log
-beside them say what it is doing.  The oldest days are deleted when RECORD_MAX_GB is reached.
+beside them say what it is doing.
+
+Not losing data: nothing is deleted unless RECORD_MAX_GB is set (then the oldest days go first); if the disk gets down to
+RECORD_MIN_FREE_GB it stops, saying so, rather than delete anything.  While it runs it asks Windows not to sleep (only while
+it runs; the power settings are not changed).  Asked to stop, it lets the irtt pieces under way finish and save first.
 """
 
 from __future__ import annotations
@@ -44,11 +49,13 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import oneway  # noqa: E402
+from twampy_stats import BOOTSTRAP  # noqa: E402
 import winjob  # noqa: E402
 
 ROOT = HERE.parent if (HERE.parent / "irtt").is_dir() else HERE.parent / "dist" / "link-test-tools"
 SETTINGS = next(p for p in (ROOT / "notebooks" / "settings.py", HERE / "notebooks" / "settings.py") if p.exists())
 IRTT, MGEN = ROOT / "irtt" / "irtt.exe", ROOT / "mgen" / "mgen.exe"
+CRUSADER, TWAMPY_SRC = ROOT / "crusader" / "crusader.exe", ROOT / "twampy" / "src"
 LOCK_PORT = 47998                       # held while a recorder runs, so that only one does
 JOBS = ("each way", "call", "server", "oneway send", "oneway receive")
 OVERLAP = 3                             # seconds each irtt piece starts before the last one ends
@@ -100,7 +107,16 @@ class Recorder:
         return folder
 
     def keep_within_limit(self) -> None:
-        limit = float(getattr(self.s, "RECORD_MAX_GB", 20)) * 1e9
+        floor = float(getattr(self.s, "RECORD_MIN_FREE_GB", 2)) * 1e9
+        free = shutil.disk_usage(self.base).free
+        if free < floor and not self.stopping.is_set():
+            self.log(f"STOPPING: only {free / 1e9:.1f} GB left on the disk (RECORD_MIN_FREE_GB = {floor / 1e9:g}); nothing has been deleted. "
+                     "Move the recordings somewhere else, then start it again.")
+            self.note("recorder", last_problem="stopped: disk nearly full", last_problem_at=datetime.now().isoformat(timespec="seconds"))
+            self.stopping.set()
+        limit = float(getattr(self.s, "RECORD_MAX_GB", 0) or 0) * 1e9
+        if not limit:
+            return                            # keep everything
         days = sorted((d for job in self.base.iterdir() if job.is_dir() for d in job.iterdir() if d.is_dir()), key=lambda d: d.name)
         size = sum(f.stat().st_size for f in self.base.rglob("*") if f.is_file())
         today = f"{datetime.now():%Y-%m-%d}"
@@ -157,10 +173,14 @@ class Recorder:
                         p.kill()
                         self.log(f"{job}: {n.name} ran on past its end and was stopped")
                 self.sleep(1)
-        for p, n, began in running:
-            p.kill()
-            p.wait()
-            self.log(f"{job}: stopped; the piece {n.name} under way was not saved (irtt writes at the end)")
+        for p, n, began in running:            # asked to stop: let each piece finish and save, as irtt only writes at the end
+            try:
+                p.wait(timeout=max(5, minutes * 60 + 30 - (time.monotonic() - began)))
+                self.finished(job, p, n, began, minutes)
+            except subprocess.TimeoutExpired:
+                p.kill()
+                p.wait()
+                self.log(f"{job}: the piece {n.name} did not finish in time and was not saved")
 
     def finished(self, job: str, process: subprocess.Popen, name: Path, began: float, minutes: float) -> None:
         said = name.parent / f"{name.name}.said.txt"
@@ -293,8 +313,16 @@ class Recorder:
             "server": lambda: self.keep_running("server", lambda out: [IRTT, "server", "-b", f"{getattr(self.s, 'LISTEN_ON', '')}:{self.s.IRTT_PORT}"], False, "irtt-server.txt"),
             "oneway send": lambda: self.keep_running("oneway send", lambda out: [MGEN, "ipv4", "epochtimestamp", "precise", "on", "nolog", "input", script], False, "mgen-send.txt"),
             "oneway receive": lambda: self.mgen_receive("oneway receive", ["event", f"LISTEN UDP {ports}", *join]),
+            "crusader server": lambda: self.keep_running("crusader server", lambda out: [CRUSADER, "serve", "--port", self.s.CRUSADER_PORT],
+                                                          False, "crusader-server.txt"),
+            "twampy server": lambda: self.keep_running("twampy server", lambda out: [sys.executable, "-I", "-u", "-c", BOOTSTRAP, TWAMPY_SRC, "responder",
+                                                                                        f"{getattr(self.s, 'LISTEN_ON', '')}:{self.s.TWAMPY_PORT}"],
+                                                        False, "twampy-responder.txt"),
         }
+        if "server" in wanted:               # the notebooks' other tests can then connect whenever they are run
+            wanted += [j for j, there in (("crusader server", CRUSADER.exists()), ("twampy server", (TWAMPY_SRC / "twampy").is_dir())) if there]
         self.log(f"started: {', '.join(wanted)}; far end {self.s.FAR_END}; files in {self.base}")
+        self.log("asked Windows not to sleep while recording: " + ("accepted" if awake(True) else "REFUSED; set the PC not to sleep, or it will stop recording"))
         threads = [threading.Thread(target=self.guard, args=(job, work[job]), daemon=True, name=job) for job in wanted]
         for t in threads:
             t.start()
@@ -306,8 +334,12 @@ class Recorder:
                 break
             self.write_status()
             self.sleep(5)
+            awake(True)                       # renewed now and then, in case Windows forgot
+        if any(j in wanted for j in ("each way", "call")):
+            self.log(f"waiting up to {float(getattr(self.s, 'RECORD_PIECE_MINUTES', 2)):g} minutes for the irtt pieces under way to save")
         for t in threads:
-            t.join(timeout=30)
+            t.join(timeout=float(getattr(self.s, "RECORD_PIECE_MINUTES", 2)) * 60 + 60)
+        awake(False)
         forget_instances()
         self.note("recorder", state="stopped")
         self.write_status()
@@ -322,6 +354,14 @@ class Recorder:
                 self.log(f"{job}: {why!r}; starting it again in 30 s")
                 self.note(job, state="restarting after an error", last_problem=repr(why)[:200])
                 self.sleep(30)
+
+
+def awake(on: bool) -> bool:
+    """Asks Windows not to sleep while recording (ES_CONTINUOUS | ES_SYSTEM_REQUIRED); the power settings are left alone."""
+    if sys.platform == "win32":
+        import ctypes
+        return bool(ctypes.windll.kernel32.SetThreadExecutionState(0x80000000 | (0x00000001 if on else 0)))   # 0 means refused
+    return False
 
 
 def forget_instances() -> None:
@@ -348,7 +388,7 @@ def main(argv: list[str] | None = None) -> int:
     if args.stop:
         base.mkdir(parents=True, exist_ok=True)
         (base / "STOP").write_text("stop", encoding="utf-8")
-        print("asked the recorder to stop; it does within a few seconds")
+        print("asked the recorder to stop; it lets the irtt pieces under way save first, so this can take up to RECORD_PIECE_MINUTES")
         return 0
     if args.status:
         status = base / "status.json"

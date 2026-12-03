@@ -34,9 +34,10 @@ ONEWAY_DELAY_MS = 0        # the link's own delay, if known, for the call score;
 # ---- recording without stopping: start-recorder.cmd (and autostart-on.cmd to start it whenever you log in)
 RECORD = ["each way", "call"]   # on the client: "each way", "call", "oneway send".  On the far machine: "server", "oneway receive"
 RECORD_FOLDER = ""         # "" = results\recordings in this folder
-RECORD_PIECE_MINUTES = 5   # irtt saves a file at the end of each piece; a crash loses one piece at most
+RECORD_PIECE_MINUTES = 2   # irtt saves a file at the end of each piece; a crash or power cut loses this much at most
 RECORD_FILE_MINUTES = 60   # MGEN writes as it goes, into a new file this often
-RECORD_MAX_GB = 20         # the oldest days are deleted beyond this
+RECORD_MAX_GB = 0          # 0 = keep everything.  Otherwise the oldest days are deleted beyond this (about 0.4 GB a day here)
+RECORD_MIN_FREE_GB = 2     # it stops, saying so, rather than fill the disk
 
 TRIPPY_ROUNDS = 240        # about 4 a second
 TRIPPY_TCP_PORT = 80       # a port that is open on the far machine

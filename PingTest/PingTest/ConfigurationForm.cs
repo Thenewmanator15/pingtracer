@@ -269,6 +269,7 @@ namespace PingTracer
 				cbStopMonitoringIntermediateHopsThatDoNotRepondToRegularPings.Checked = !cfg.monitorUnresponsiveHops;
 				UpdateRateLabel();
 				nudPingTimeout.Value = cfg.GetPingTimeoutMs();
+				nudLateReplyWait.Value = Math.Max(nudLateReplyWait.Minimum, Math.Min(nudLateReplyWait.Maximum, cfg.lateReplyWaitMs));
 				nudPingPayloadSize.Value = cfg.GetPingPayloadSizeBytes(mainForm != null ? mainForm.settings.pingPayloadSizeBytes : 32);
 				cbPingPayloadPattern.SelectedIndex = (int)PingTracer.Util.PingPayload.FromSetting(cfg.pingPayloadPattern);
 
@@ -349,6 +350,7 @@ namespace PingTracer
 			}
 
 			cfg.pingTimeoutMs = (int)nudPingTimeout.Value;
+			cfg.lateReplyWaitMs = (int)nudLateReplyWait.Value;
 			cfg.pingPayloadSizeBytes = (int)nudPingPayloadSize.Value;
 			cfg.pingPayloadPattern = Math.Max(0, cbPingPayloadPattern.SelectedIndex);
 
@@ -386,6 +388,7 @@ namespace PingTracer
 				cbReverseDNS.Checked,
 				trackBarRate.Value,
 				nudPingTimeout.Value,
+				nudLateReplyWait.Value,
 				nudPingPayloadSize.Value,
 				cbPingPayloadPattern.SelectedIndex,
 				cbStopMonitoringIntermediateHopsThatDoNotRepondToRegularPings.Checked,

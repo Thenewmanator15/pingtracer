@@ -27,6 +27,8 @@ namespace PingTracer
 		public static Pen penFailure = new Pen(brushFailure, 1);
 		public static Brush brushDataMismatch = new SolidBrush(Color.FromArgb(255, 0, 255));
 		public static Pen penDataMismatch = new Pen(brushDataMismatch, 1);
+		public static Brush brushLateReply = new SolidBrush(Color.FromArgb(0, 160, 255));
+		public static Pen penLateReply = new Pen(brushLateReply, 1);
 		public static Brush brushText = new SolidBrush(Color.FromArgb(255, 255, 255));
 		public static Color colorBackground = Color.FromArgb(0, 0, 0);
 		public static Brush brushBackgroundBad = new SolidBrush(Color.FromArgb(35, 35, 0));
@@ -296,12 +298,21 @@ namespace PingTracer
 				writer.Write(p.startTime.ToString(csvTimeFormat, invariant));
 				writer.Write(',');
 				bool success = p.result == IPStatus.Success;
-				DateTime? received = success ? p.ReceivedTime : null;
+				DateTime? received = success || p.late ? p.ReceivedTime : null;
 				if (received.HasValue)
 					writer.Write(received.Value.ToString(csvTimeFormat, invariant));
 				if (success)
 				{
 					writer.Write(p.dataMismatch ? ",DataMismatch," : ",Success,");
+					writer.Write(p.pingTime.ToString(invariant));
+					writer.Write(',');
+					if (received.HasValue)
+						writer.Write((p.measuredMicroseconds / 1000.0).ToString("0.000", invariant));
+				}
+				else if (p.late)
+				{
+					// Counted as timed out, but the reply did come, this long after it was sent.
+					writer.Write(",Late,");
 					writer.Write(p.pingTime.ToString(invariant));
 					writer.Write(',');
 					if (received.HasValue)
@@ -575,8 +586,9 @@ namespace PingTracer
 					{
 						drawMyLine = true;
 						// A reply whose data came back altered is drawn like a failure, in its own color, so it stands out from both good pings and lost ones.
-						lineBrush = p.dataMismatch ? brushDataMismatch : brushFailure;
-						linePen = p.dataMismatch ? penDataMismatch : penFailure;
+						// So is a timeout whose reply came later: it counts as timed out, but it was late, not lost.
+						lineBrush = p.dataMismatch ? brushDataMismatch : p.late ? brushLateReply : brushFailure;
+						linePen = p.dataMismatch ? penDataMismatch : p.late ? penLateReply : penFailure;
 						if (height > settings.maxHeightOfPingTimeoutLine)
 							pStart.Y = height - settings.maxHeightOfPingTimeoutLine;
 						else
@@ -787,6 +799,8 @@ namespace PingTracer
 				PingLog pingLog = pings[i];
 				if (pingLog == null)
 					return "Waiting for response, Mouse ms: " + mouseMs;
+				if (pingLog.late)
+					return GetTimestamp(pingLog.startTime) + ": Timed out, late reply in " + pingLog.pingTime + " ms, Mouse ms: " + mouseMs;
 				if (pingLog.result != IPStatus.Success)
 					return GetTimestamp(pingLog.startTime) + ": " + pingLog.result.ToString() + ", Mouse ms: " + mouseMs;
 				return GetTimestamp(pingLog.startTime) + ": " + pingLog.pingTime + " ms" + (pingLog.dataMismatch ? " (reply data did not match)" : "") + ", Mouse ms: " + mouseMs;

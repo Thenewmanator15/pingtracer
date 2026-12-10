@@ -27,6 +27,10 @@ namespace PingTracer
 		/// </summary>
 		private volatile int pingTimeoutMs = 5000;
 		/// <summary>
+		/// Milliseconds to keep listening for a reply after a ping has been shown as timed out, or 0 not to.  Set from the current configuration.
+		/// </summary>
+		private volatile int lateReplyWaitMs = 0;
+		/// <summary>
 		/// Size in bytes of the payload sent with each ping.  Set from the current configuration.
 		/// </summary>
 		private volatile int pingPayloadSize = 32;
@@ -584,13 +588,17 @@ namespace PingTracer
 									Ping pinger = PingInstancePool.Get();
 									pinger.PingCompleted += pinger_PingCompleted;
 									// Each ping is stamped separately, immediately before it is sent.
-									object[] state = new object[] { null, offset, graph, targetMapping.Key, targetMapping.Value, pinger, null, buffer, bufferSeed, (byte)bufferPattern };
+									int timeoutMs = pingTimeoutMs;
+									int lateWaitMs = lateReplyWaitMs;
+									// With late replies wanted, the operating system is told to wait the timeout plus the extra time, and a timer shows the ping as timed out at the timeout itself.
+									LateReplyWatch watch = lateWaitMs > 0 ? new LateReplyWatch() : null;
+									object[] state = new object[] { null, offset, graph, targetMapping.Key, targetMapping.Value, pinger, null, buffer, bufferSeed, (byte)bufferPattern, watch };
 									state[0] = PingTracer.Util.PreciseClock.Now;
 									state[6] = PingTracer.Util.PreciseClock.Timestamp;
 									Interlocked.Increment(ref pingsInFlight);
 									try
 									{
-										pinger.SendAsync(targetMapping.Value, pingTimeoutMs, buffer, state);
+										pinger.SendAsync(targetMapping.Value, timeoutMs + lateWaitMs, buffer, state);
 									}
 									catch
 									{
@@ -598,6 +606,8 @@ namespace PingTracer
 										Interlocked.Decrement(ref pingsInFlight);
 										throw;
 									}
+									if (watch != null)
+										watch.Start(timeoutMs, () => PingTimedOutWhileWaitingForLateReply(state));
 								}
 							}
 						}
@@ -670,6 +680,23 @@ namespace PingTracer
 				Ping pinger = (Ping)args[5];
 				pinger.PingCompleted -= pinger_PingCompleted;
 				PingInstancePool.Recycle(pinger);
+				LateReplyWatch watch = args.Length > 10 ? args[10] as LateReplyWatch : null;
+				if (watch != null && !watch.ClaimForReply())
+				{
+					// The ping was already shown and counted as timed out.  A reply now is a late one; no reply now changes nothing.
+					if (!e.Cancelled && e.Reply != null && e.Reply.Status == IPStatus.Success)
+					{
+						PingLog lateLog = new PingLog(time, (short)e.Reply.RoundtripTime, IPStatus.TimedOut, measuredMicroseconds);
+						lateLog.late = true;
+						lateLog.payloadSize = ((byte[])args[7]).Length;
+						lateLog.payloadSeed = (int)args[8];
+						lateLog.payloadPattern = (byte)args[9];
+						graph.AddPingLogToSpecificOffset(pingNum, lateLog);
+						if (clearedDeadHosts && LogFailures && pingTargets.ContainsKey(pingTargetId))
+							CreateLogEntry("" + GetTimestamp(time) + ", " + remoteHost.ToString() + ": Late reply in " + e.Reply.RoundtripTime + "ms (shown as timed out at " + watch.TimeoutMs + "ms)");
+					}
+					return;
+				}
 				if (e.Cancelled)
 				{
 					graph.AddPingLogToSpecificOffset(pingNum, new PingLog(time, 0, IPStatus.Unknown));
@@ -711,6 +738,81 @@ namespace PingTracer
 				UpdatePingCounts(Interlocked.Read(ref successfulPings), Interlocked.Read(ref failedPings));
 			}
 		}
+		/// <summary>
+		/// Called by a <see cref="LateReplyWatch"/> when a ping's timeout passes with no reply.  Records the ping as timed out, exactly as a timeout reported by the operating system would be, while its reply is still listened for.
+		/// </summary>
+		/// <param name="args">The state the ping was sent with.</param>
+		private void PingTimedOutWhileWaitingForLateReply(object[] args)
+		{
+			try
+			{
+				DateTime time = (DateTime)args[0];
+				long pingNum = (long)args[1];
+				PingGraphControl graph = (PingGraphControl)args[2];
+				int pingTargetId = (int)args[3];
+				IPAddress remoteHost = (IPAddress)args[4];
+				LateReplyWatch watch = (LateReplyWatch)args[10];
+				PingLog pingLog = new PingLog(time, 0, IPStatus.TimedOut, watch.TimeoutMs * 1000);
+				pingLog.payloadSize = ((byte[])args[7]).Length;
+				pingLog.payloadSeed = (int)args[8];
+				pingLog.payloadPattern = (byte)args[9];
+				graph.AddPingLogToSpecificOffset(pingNum, pingLog);
+				Interlocked.Increment(ref failedPings);
+				if (clearedDeadHosts && LogFailures && pingTargets.ContainsKey(pingTargetId))
+					CreateLogEntry("" + GetTimestamp(time) + ", " + remoteHost.ToString() + ": " + IPStatus.TimedOut.ToString());
+				UpdatePingCounts(Interlocked.Read(ref successfulPings), Interlocked.Read(ref failedPings));
+			}
+			catch (Exception)
+			{
+			}
+		}
+
+		/// <summary>
+		/// For one ping sent with extra time to catch a late reply: decides, once, whether the reply or the timeout came first.
+		/// </summary>
+		private sealed class LateReplyWatch
+		{
+			private const int Waiting = 0, ReplyFirst = 1, TimeoutFirst = 2;
+			private int outcome = Waiting;
+			private System.Threading.Timer timer;
+			/// <summary>
+			/// The timeout at which the ping is shown as timed out, in milliseconds.
+			/// </summary>
+			public int TimeoutMs { get; private set; }
+			/// <summary>
+			/// Starts the timer which calls <paramref name="onTimeout"/> if no reply has come within <paramref name="timeoutMs"/>.
+			/// </summary>
+			public void Start(int timeoutMs, Action onTimeout)
+			{
+				TimeoutMs = timeoutMs;
+				if (Volatile.Read(ref outcome) != Waiting)
+					return; // The reply has already come.
+				System.Threading.Timer t = null;
+				t = new System.Threading.Timer(_ =>
+				{
+					t.Dispose();
+					if (Interlocked.CompareExchange(ref outcome, TimeoutFirst, Waiting) == Waiting)
+						onTimeout();
+				}, null, System.Threading.Timeout.Infinite, System.Threading.Timeout.Infinite);
+				timer = t;
+				t.Change(timeoutMs, System.Threading.Timeout.Infinite);
+			}
+			/// <summary>
+			/// Called when the operating system reports the ping's result.  Returns true if this came before the timeout, so the result is recorded as usual; false if the ping has already been shown as timed out.
+			/// </summary>
+			public bool ClaimForReply()
+			{
+				if (Interlocked.CompareExchange(ref outcome, ReplyFirst, Waiting) == Waiting)
+				{
+					System.Threading.Timer t = timer;
+					if (t != null)
+						t.Dispose();
+					return true;
+				}
+				return false;
+			}
+		}
+
 		private void AddPingTarget(IPAddress ipAddress, string name, bool reverseDnsLookup)
 		{
 			if (ipAddress == null)
@@ -869,7 +971,7 @@ namespace PingTracer
 				foreach (Form form in Application.OpenForms.Cast<Form>().ToArray())
 					form.Hide();
 				// No ping can still be outstanding after its timeout; the margin covers the traceroute's current hop.
-				DateTime giveUpAt = DateTime.UtcNow.AddMilliseconds(pingTimeoutMs + 2000);
+				DateTime giveUpAt = DateTime.UtcNow.AddMilliseconds(pingTimeoutMs + lateReplyWaitMs + 2000);
 				System.Windows.Forms.Timer closeTimer = new System.Windows.Forms.Timer();
 				closeTimer.Interval = 50;
 				closeTimer.Tick += (sender2, e2) =>
@@ -991,6 +1093,7 @@ namespace PingTracer
 					pingDelay = Math.Max(100, (int)(1000 * currentConfiguration.rate));
 
 				pingTimeoutMs = currentConfiguration.GetPingTimeoutMs();
+				lateReplyWaitMs = currentConfiguration.GetLateReplyWaitMs();
 				pingPayloadSize = currentConfiguration.GetPingPayloadSizeBytes(settings.pingPayloadSizeBytes);
 				pingPayloadPattern = currentConfiguration.pingPayloadPattern;
 
@@ -1584,6 +1687,8 @@ namespace PingTracer
 			// Update ping timeout (applies to pings sent from now on)
 			pingTimeoutMs = cfg.GetPingTimeoutMs();
 			currentConfiguration.pingTimeoutMs = cfg.pingTimeoutMs;
+			lateReplyWaitMs = cfg.GetLateReplyWaitMs();
+			currentConfiguration.lateReplyWaitMs = cfg.lateReplyWaitMs;
 
 			// Update ping payload (applies to pings sent from now on)
 			pingPayloadSize = cfg.GetPingPayloadSizeBytes(settings.pingPayloadSizeBytes);

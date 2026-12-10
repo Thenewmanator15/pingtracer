@@ -25,6 +25,10 @@ namespace PingTracer
 		/// </summary>
 		public bool dataMismatch;
 		/// <summary>
+		/// True if no reply had come by the timeout, so the ping was counted as timed out, but a reply arrived afterwards.  <see cref="result"/> stays <see cref="IPStatus.TimedOut"/>, and <see cref="pingTime"/> and <see cref="measuredMicroseconds"/> hold when the reply really came.
+		/// </summary>
+		public bool late;
+		/// <summary>
 		/// Size in bytes of the payload that was sent, or -1 if that was not recorded.
 		/// </summary>
 		public int payloadSize = -1;

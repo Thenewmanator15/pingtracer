@@ -45,6 +45,9 @@ def report(summary: Summary) -> str:
     out.append(f"  {s.pings} pings over {duration_text(span)}  ({s.first:%Y-%m-%d %H:%M:%S} to {s.last:%H:%M:%S})")
     kinds = ", ".join(f"{n} {k}" for k, n in sorted(s.failure_kinds.items()))
     out.append(f"  lost {s.lost} ({s.loss_percent:.2f}%)" + (f": {kinds}" if kinds else ""))
+    if s.late:
+        out.append(f"  of those, {s.late} were late, not lost: the reply came after the timeout "
+                   f"(median {ms(s.late_median)} ms, longest {ms(s.late_maximum)} ms after sending)")
     out.append(f"  latency ms: baseline {ms(s.baseline)}  median {ms(s.median)}  mean {ms(s.mean)}  "
                f"95% {ms(s.p95)}  worst 1% {ms(s.p99)}  max {ms(s.maximum)}")
     out.append(f"  jitter {ms(s.jitter)} ms   mean time above baseline (queueing) {ms(s.queueing_mean)} ms")
@@ -54,7 +57,7 @@ def report(summary: Summary) -> str:
         out.append(f"  {len(s.outages)} outage(s), {duration_text(total)} in total, longest {duration_text(longest)}:")
         for o in s.outages:
             tail = "still down at end of file" if o.ongoing else f"until {o.end:%H:%M:%S}"
-            out.append(f"    {o.start:%Y-%m-%d %H:%M:%S}  {duration_text(o.seconds):>10}  {o.lost} pings lost  ({tail})")
+            out.append(f"    {o.start:%Y-%m-%d %H:%M:%S}  {duration_text(o.seconds):>10}  {o.lost} pings lost{f' ({o.late} late)' if o.late else ''}  ({tail})")
     else:
         out.append("  no outages")
     if s.mismatches:

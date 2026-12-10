@@ -265,10 +265,49 @@ def zones(checks: Checks) -> None:
         checks.check("the older form still reads", round((older[1].sent - older[0].sent).total_seconds(), 6), 0.878108)
 
 
+def late_replies(checks: Checks) -> None:
+    """PingTracer's Late result: counted as lost, but told apart, with when the reply came."""
+    folder = Path(tempfile.mkdtemp())
+    path = folder / "late.csv"
+    start = datetime(2026, 12, 10, 2, 0, 0)
+    stamp = "%Y-%m-%d %H:%M:%S.%f"
+    with open(path, "w", newline="", encoding="utf-8") as handle:
+        writer = csv.writer(handle)
+        writer.writerow(["Host", "Sent", "Received", "Result", "RoundTripMs", "MeasuredMs"])
+        for i in range(20):
+            sent = start + timedelta(seconds=i)
+            if 5 <= i <= 9:          # five late in a row: replies at 300, 400 ... 700 ms
+                rtt = 300 + 100 * (i - 5)
+                writer.writerow(["h", sent.strftime(stamp), (sent + timedelta(milliseconds=rtt)).strftime(stamp), "Late", rtt, f"{rtt}.000"])
+            elif i in (10, 11):      # then two truly lost
+                writer.writerow(["h", sent.strftime(stamp), "", "TimedOut", "", ""])
+            else:
+                writer.writerow(["h", sent.strftime(stamp), (sent + timedelta(milliseconds=20)).strftime(stamp), "Success", 20, "20.000"])
+    pings = read_export(path)["h"]
+    s = summarise("h", pings)
+    checks.check("late pings count as lost", (s.lost, s.replies), (7, 13))
+    checks.check("late pings counted apart", s.late, 5)
+    checks.check("when late replies came: median and longest", (s.late_median, s.late_maximum), (500.0, 700.0))
+    checks.check("late pings left out of the latency figures", s.maximum, 20.0)
+    checks.check("one outage of seven, five of them late", [(o.lost, o.late) for o in s.outages], [(7, 5)])
+    text = report(s)
+    checks.check("report says they were late", "5 were late, not lost" in text and "7 pings lost (5 late)" in text, True)
+    plain = summarise("h", [p for p in pings if not p.late])
+    checks.check("no late line when there are none", "late, not lost" in report(plain), False)
+
+
+def test_late_replies() -> None:
+    """Entry point for pytest."""
+    checks = Checks()
+    late_replies(checks)
+    assert not checks.failures, checks.failures
+
+
 def main() -> int:
     checks = Checks()
     run(checks)
     zones(checks)
+    late_replies(checks)
     print()
     print("TESTS " + ("FAILED: " + ", ".join(checks.failures) if checks.failures else "PASSED"))
     return 1 if checks.failures else 0

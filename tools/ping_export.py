@@ -38,6 +38,7 @@ if sys.version_info < REQUIRED_PYTHON:
     raise SystemExit(f"These scripts need Python {REQUIRED_PYTHON[0]}.{REQUIRED_PYTHON[1]} or newer; this is {sys.version.split()[0]}. Run them with: py -{REQUIRED_PYTHON[0]}.{REQUIRED_PYTHON[1]}")
 
 SUCCESS_RESULTS = ("Success", "DataMismatch")
+LATE_RESULT = "Late"    # timed out, but the reply came afterwards (PingTracer's Late replies setting); counted as lost
 
 
 @dataclass
@@ -55,6 +56,11 @@ class Ping:
     def replied(self) -> bool:
         return self.result in SUCCESS_RESULTS
 
+    @property
+    def late(self) -> bool:
+        """Counted as lost because it missed the timeout, but the reply did come; rtt_ms says when."""
+        return self.result == LATE_RESULT
+
 
 @dataclass
 class Outage:
@@ -62,6 +68,7 @@ class Outage:
     end: datetime
     lost: int
     ongoing: bool = False
+    late: int = 0          # of the lost pings, those whose reply came after the timeout
 
     @property
     def seconds(self) -> float:
@@ -82,6 +89,9 @@ class Summary:
     pings: int = 0
     replies: int = 0
     lost: int = 0
+    late: int = 0                   # of the lost pings, those whose reply came after the timeout
+    late_median: float = math.nan   # when those replies came, ms after sending
+    late_maximum: float = math.nan
     first: datetime | None = None
     last: datetime | None = None
     baseline: float = math.nan
@@ -205,6 +215,7 @@ def find_outages(pings: list[Ping], min_lost: int = 2) -> list[Outage]:
                 current = Outage(start=ping.sent, end=ping.sent, lost=0)
             current.end = ping.sent
             current.lost += 1
+            current.late += ping.late
     if current is not None and current.lost >= min_lost:
         current.ongoing = True
         outages.append(current)
@@ -269,6 +280,11 @@ def summarise(host: str, pings: list[Ping], min_outage: int = 2, use_measured: b
         summary.p99 = percentile(values, 0.99)
         summary.queueing_mean = summary.mean - summary.baseline
         summary.jitter = jitter(pings, times)
+    late_times = [p.rtt_ms for p in pings if p.late and p.rtt_ms is not None]
+    summary.late = sum(1 for p in pings if p.late)
+    if late_times:
+        summary.late_median = percentile(late_times, 0.5)
+        summary.late_maximum = max(late_times)
     summary.outages = find_outages(pings, min_outage)
     summary.mismatches = find_mismatches(pings)
     summary.payload_checked = any(p.payload_bytes is not None or p.sent_data for p in pings)
